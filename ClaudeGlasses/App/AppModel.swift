@@ -89,10 +89,8 @@ final class AppModel: ObservableObject {
     releaseTask?.cancel()
     Log.shared.info(fromMeta ? "Meta AI handed over: listening for a question" : "listening for a question")
     Task {
-      if glasses.isYielding { glasses.resumeAfterYield() }
-      if !["started", "starting"].contains(glasses.speechState) {
-        await glasses.startListening()
-      }
+      // Always a fresh recognizer: after a tap (session pause) the old one is deaf.
+      await glasses.restartListening()
       phase = .awaitingQuestion
       await speaker.speak("Go ahead.")
       awaitingQuestionUntil = Date().addingTimeInterval(15)
@@ -122,7 +120,10 @@ final class AppModel: ObservableObject {
       speaker.stop()
       return
     }
-    if phase == .awaitingQuestion, Date() < awaitingQuestionUntil { return }
+    if phase == .awaitingQuestion, Date() < awaitingQuestionUntil {
+      Log.shared.info("tap ignored: already listening for a question")
+      return
+    }
     listenForQuestion()
   }
 

@@ -53,6 +53,9 @@ final class GlassesService: ObservableObject {
   private var inputsTask: Task<Void, Never>?
   private var inputsTokens = ListenerTokenBag()
   private var inputsRetry: Task<Void, Never>?
+  /// A temple tap shows up as the glasses pausing our session, not as an input event. We
+  /// resume at once and treat it as the tap once the session is running again.
+  private var tapPending = false
 
   /// Called when the wearer says "Hey Meta, open <app name>" and Meta AI hands over.
   var onVoiceLaunch: (() -> Void)?
@@ -288,7 +291,24 @@ final class GlassesService: ObservableObject {
   private func sessionChanged(_ state: DeviceSessionState) {
     sessionState = String(describing: state)
     Log.shared.info("glasses: session -> \(sessionState)")
+    if state == .paused, wantInputs, let session {
+      Log.shared.info("glasses: temple tap (session paused by glasses); resuming")
+      tapPending = true
+      session.resume()
+      return
+    }
+    if state == .started, tapPending {
+      tapPending = false
+      onTap?()
+      return
+    }
+    if state == .started, wantSpeech, !isYielding {
+      // Back from a pause we didn't cause: the recognizer reports "started" but hears
+      // nothing afterwards, so give it a fresh start.
+      refreshSpeech(reason: "session resumed")
+    }
     guard state == .stopped else { return }
+    tapPending = false
     session = nil
     clearSpeech()
     clearInputs()
@@ -564,6 +584,20 @@ final class GlassesService: ObservableObject {
       Log.shared.info("glasses: partial \"\(text)\"")
     }
     onTranscript?(text, result.isFinal)
+  }
+
+  /// Throws away the current recognizer and starts a new one. After a session pause the old
+  /// one keeps reporting "started" while hearing nothing.
+  func restartListening() async {
+    recovery?.cancel()
+    recovery = nil
+    if isYielding {
+      yieldTask?.cancel()
+      yieldTask = nil
+      isYielding = false
+    }
+    clearSpeech()
+    await startListening()
   }
 
   // MARK: Sharing the microphone with Meta AI

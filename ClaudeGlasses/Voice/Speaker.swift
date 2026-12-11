@@ -26,6 +26,8 @@ final class Speaker: NSObject, AVSpeechSynthesizerDelegate {
     utterance.rate = Float(Settings.shared.speechRate)
     current = utterance
     isSpeaking = true
+    let route = AVAudioSession.sharedInstance().currentRoute.outputs.map(\.portName).joined(separator: ", ")
+    Log.shared.info("speaker: \"\(text.prefix(40))\" via \(route.isEmpty ? "?" : route)")
     await withCheckedContinuation { continuation in
       self.continuation = continuation
       synthesizer.speak(utterance)
