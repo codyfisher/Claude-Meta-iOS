@@ -56,6 +56,10 @@ final class GlassesService: ObservableObject {
   /// A temple tap shows up as the glasses pausing our session, not as an input event. We
   /// resume at once and treat it as the tap once the session is running again.
   private var tapPending = false
+  private var tapAt = Date.distantPast
+  /// When the current session first reached "started". Speech attached in the first instant
+  /// after that can fail, so new sessions get a short settle time; running ones don't.
+  private var sessionStartedAt = Date.distantPast
 
   /// Called when the wearer says "Hey Meta, open <app name>" and Meta AI hands over.
   var onVoiceLaunch: (() -> Void)?
@@ -255,6 +259,7 @@ final class GlassesService: ObservableObject {
       session = nil
       throw GlassesError.noSession
     }
+    sessionStartedAt = Date()
     return newSession
   }
 
@@ -294,6 +299,7 @@ final class GlassesService: ObservableObject {
     if state == .paused, wantInputs, let session {
       Log.shared.info("glasses: temple tap (session paused by glasses); resuming")
       tapPending = true
+      tapAt = Date()
       session.resume()
       return
     }
@@ -302,6 +308,9 @@ final class GlassesService: ObservableObject {
       onTap?()
       return
     }
+    // The glasses report "started" twice on resume. Within a few seconds of a tap, the tap
+    // handler owns the recognizer; restarting it here would cut off the question.
+    if state == .started, Date().timeIntervalSince(tapAt) < 4 { return }
     if state == .started, wantSpeech, !isYielding {
       // Back from a pause we didn't cause: the recognizer reports "started" but hears
       // nothing afterwards, so give it a fresh start.
@@ -516,7 +525,10 @@ final class GlassesService: ObservableObject {
       let session = try await connect()
       // Give the glasses a moment after the session comes up; speech attached in the
       // first instant can fail with "device disconnected".
-      if speech == nil { try? await Task.sleep(nanoseconds: 1_500_000_000) }
+      let age = Date().timeIntervalSince(sessionStartedAt)
+      if speech == nil, age < 1.5 {
+        try? await Task.sleep(nanoseconds: UInt64((1.5 - age) * 1_000_000_000))
+      }
       try attachSpeech(to: session)
     } catch {
       speechState = "error"
@@ -550,7 +562,8 @@ final class GlassesService: ObservableObject {
   }
 
   private func attachSpeech(to session: DeviceSession) throws {
-    guard speech == nil else { return }
+    // A retry still in flight after the app let the mic go must not grab it again.
+    guard wantSpeech, speech == nil else { return }
     guard let newSpeech = try session.addSpeech() else {
       speechState = "unavailable"
       Log.shared.error("glasses: these glasses report no on-device speech")

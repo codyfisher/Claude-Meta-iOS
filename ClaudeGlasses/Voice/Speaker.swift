@@ -11,6 +11,8 @@ final class Speaker: NSObject, AVSpeechSynthesizerDelegate {
   private(set) var isSpeaking = false
   /// When speech last finished. Used to ignore the glasses hearing their own speaker.
   private(set) var lastFinished = Date.distantPast
+  /// The last thing spoken, so the glasses hearing their own speaker can be filtered out.
+  private(set) var lastSpoken = ""
 
   override init() {
     super.init()
@@ -20,6 +22,7 @@ final class Speaker: NSObject, AVSpeechSynthesizerDelegate {
   func speak(_ text: String) async {
     stop()
     activateAudio()
+    lastSpoken = text
     let utterance = AVSpeechUtterance(string: text)
     let voice = Self.selectedVoice()
     utterance.voice = voice

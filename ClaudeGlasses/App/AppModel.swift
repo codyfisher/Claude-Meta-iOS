@@ -88,11 +88,15 @@ final class AppModel: ObservableObject {
     guard !busy else { return }
     releaseTask?.cancel()
     Log.shared.info(fromMeta ? "Meta AI handed over: listening for a question" : "listening for a question")
+    // Open the question window now, not after the cue: people start talking right away.
+    phase = .awaitingQuestion
+    awaitingQuestionUntil = Date().addingTimeInterval(20)
     Task {
       // Always a fresh recognizer: after a tap (session pause) the old one is deaf.
       await glasses.restartListening()
-      phase = .awaitingQuestion
+      guard phase == .awaitingQuestion else { return }  // they already asked
       await speaker.speak("Go ahead.")
+      guard phase == .awaitingQuestion else { return }
       awaitingQuestionUntil = Date().addingTimeInterval(15)
       scheduleRelease(at: awaitingQuestionUntil)
     }
@@ -164,9 +168,15 @@ final class AppModel: ObservableObject {
     let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
     guard !trimmed.isEmpty else { return }
 
-    // The glasses mic can pick up the glasses speaker.
-    if speaker.isSpeaking || Date().timeIntervalSince(speaker.lastFinished) < echoGuard {
-      Log.shared.info("heard (ignored, was speaking): \(trimmed)")
+    // The glasses mic can pick up the glasses speaker. Drop what sounds like our own voice,
+    // but keep anything else: people start talking over "Go ahead".
+    let speakingNow = speaker.isSpeaking || Date().timeIntervalSince(speaker.lastFinished) < echoGuard
+    if speakingNow, Self.isEcho(trimmed, of: speaker.lastSpoken) {
+      Log.shared.info("heard (ignored, own voice): \(trimmed)")
+      return
+    }
+    if speakingNow, busy {
+      Log.shared.info("heard (ignored, Claude is answering): \(trimmed)")
       return
     }
     guard !busy else {
@@ -207,6 +217,19 @@ final class AppModel: ObservableObject {
     } else {
       ask(match.remainder)
     }
+  }
+
+  /// True when `heard` is mostly words from `spoken`: the glasses mic picking up the glasses
+  /// speaker.
+  static func isEcho(_ heard: String, of spoken: String) -> Bool {
+    func words(_ s: String) -> [String] {
+      s.lowercased().components(separatedBy: CharacterSet.letters.inverted).filter { !$0.isEmpty }
+    }
+    let heardWords = words(heard)
+    let spokenWords = Set(words(spoken))
+    guard !heardWords.isEmpty, !spokenWords.isEmpty else { return false }
+    let overlap = heardWords.filter { spokenWords.contains($0) }.count
+    return Double(overlap) / Double(heardWords.count) >= 0.6
   }
 
   static func isMetaCommand(_ text: String) -> Bool {
