@@ -29,8 +29,8 @@ targets:
         SWIFT_VERSION: "5.0"
         SWIFT_STRICT_CONCURRENCY: minimal
         TARGETED_DEVICE_FAMILY: "1"
-        MARKETING_VERSION: "0.3.0"
-        CURRENT_PROJECT_VERSION: "7"
+        MARKETING_VERSION: "0.3.1"
+        CURRENT_PROJECT_VERSION: "8"
         ENABLE_PREVIEWS: NO
     dependencies:
       - package: MetaWearablesDAT

@@ -94,7 +94,7 @@ struct ContentView: View {
       }
       if settings.listenMode == "onDemand" {
         row("Voice launch", glasses.voiceLaunchState)
-        Text("Say \"Hey Meta, open Claude Glasses\" to talk to Claude. Meta AI keeps working normally.")
+        Text("Say \"Hey Meta, open \(settings.spokenName)\" to talk to Claude. Meta AI keeps working normally.")
           .font(.footnote)
           .foregroundStyle(.secondary)
       } else {

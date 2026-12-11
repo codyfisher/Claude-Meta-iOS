@@ -36,7 +36,7 @@ final class AppModel: ObservableObject {
   private let echoGuard: TimeInterval = 0.8
   private var releaseTask: Task<Void, Never>?
 
-  /// Meta AI keeps the microphone; "Hey Meta, open Claude Glasses" lends it to us.
+  /// Meta AI keeps the microphone; "Hey Meta, open <spoken name>" lends it to us.
   var onDemand: Bool { Settings.shared.listenMode == "onDemand" }
 
   init() {

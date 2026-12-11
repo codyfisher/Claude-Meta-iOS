@@ -20,8 +20,10 @@ final class Settings: ObservableObject {
   @Published var voiceID: String { didSet { defaults.set(voiceID, forKey: "voiceID") } }
   /// "always": our recognizer listens for "Claude" all the time (it holds the glasses mic,
   /// so "Hey Meta" only works after we step aside). "onDemand": Meta AI keeps the mic and
-  /// "Hey Meta, open Claude Glasses" hands it to us for one conversation.
+  /// "Hey Meta, open <spoken name>" hands it to us for one conversation.
   @Published var listenMode: String { didSet { defaults.set(listenMode, forKey: "listenMode") } }
+  /// The name set for this app in Wearables Developer Center, used only in on-screen hints.
+  @Published var spokenName: String { didSet { defaults.set(spokenName, forKey: "spokenName") } }
   /// How long "always" mode steps aside after hearing "Hey Meta".
   @Published var metaPauseSeconds: Double {
     didSet { defaults.set(metaPauseSeconds, forKey: "metaPauseSeconds") }
@@ -45,6 +47,7 @@ final class Settings: ObservableObject {
     _useMockGlasses = Published(initialValue: defaults.bool(forKey: "useMockGlasses"))
     _voiceID = Published(initialValue: defaults.string(forKey: "voiceID") ?? "")
     _listenMode = Published(initialValue: defaults.string(forKey: "listenMode") ?? "always")
+    _spokenName = Published(initialValue: defaults.string(forKey: "spokenName") ?? "Claude")
     _metaPauseSeconds = Published(
       initialValue: defaults.object(forKey: "metaPauseSeconds") as? Double ?? 45)
     _haURL = Published(initialValue: defaults.string(forKey: "haURL") ?? "")

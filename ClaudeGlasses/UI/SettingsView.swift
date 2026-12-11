@@ -51,6 +51,14 @@ struct SettingsView: View {
             Text("On request").tag("onDemand")
           }
           .pickerStyle(.segmented)
+          if settings.listenMode == "onDemand" {
+            HStack {
+              Text("Spoken name")
+              TextField("Claude", text: $settings.spokenName)
+                .multilineTextAlignment(.trailing)
+                .autocorrectionDisabled()
+            }
+          }
           if settings.listenMode == "always" {
             Stepper(
               "Step aside for Meta: \(Int(settings.metaPauseSeconds))s",
@@ -62,7 +70,7 @@ struct SettingsView: View {
           Text(
             settings.listenMode == "always"
               ? "Always: say \"Claude, …\" any time. This holds the glasses microphone, so when the app hears \"Hey Meta\" it steps aside for the time above. Say \"Hey Meta\" again and Meta AI answers."
-              : "On request: Meta AI keeps the microphone. Say \"Hey Meta, open Claude Glasses\" (the spoken name set in Wearables Developer Center), ask your question, and the microphone goes back to Meta AI when you're done."
+              : "On request: Meta AI keeps the microphone. Say \"Hey Meta, open \(settings.spokenName)\" (the spoken name set in Wearables Developer Center), ask your question, and the microphone goes back to Meta AI when you're done."
           )
         }
 
