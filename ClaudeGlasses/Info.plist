@@ -66,10 +66,10 @@
 	</array>
 	<key>NSAppTransportSecurity</key>
 	<dict>
-		<!-- Home Assistant usually runs on plain http on the home network (any hostname or IP the user enters). -->
+		<!-- Home Assistant usually runs on plain http on the home network, at any hostname or IP
+		     the user enters (e.g. ha.internal). Don't add NSAllowsLocalNetworking here: when it is
+		     present iOS ignores NSAllowsArbitraryLoads, and it doesn't cover names like ha.internal. -->
 		<key>NSAllowsArbitraryLoads</key>
-		<true/>
-		<key>NSAllowsLocalNetworking</key>
 		<true/>
 	</dict>
 	<key>NSBluetoothAlwaysUsageDescription</key>
