@@ -29,9 +29,13 @@ targets:
         SWIFT_VERSION: "5.0"
         SWIFT_STRICT_CONCURRENCY: minimal
         TARGETED_DEVICE_FAMILY: "1"
-        MARKETING_VERSION: "0.3.1"
-        CURRENT_PROJECT_VERSION: "8"
+        MARKETING_VERSION: "0.3.2"
+        CURRENT_PROJECT_VERSION: "9"
         ENABLE_PREVIEWS: NO
+        # "0" = Developer Mode. For a release-channel build (needed for "Hey Meta, open ..."),
+        # CI fills these from the repo's META_APP_ID variable and CLIENT_TOKEN secret.
+        META_APP_ID: "0"
+        CLIENT_TOKEN: "0"
     dependencies:
       - package: MetaWearablesDAT
         product: MWDATCore

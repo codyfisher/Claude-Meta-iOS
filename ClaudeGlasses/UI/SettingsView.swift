@@ -70,7 +70,7 @@ struct SettingsView: View {
           Text(
             settings.listenMode == "always"
               ? "Always: say \"Claude, …\" any time. This holds the glasses microphone, so when the app hears \"Hey Meta\" it steps aside for the time above. Say \"Hey Meta\" again and Meta AI answers."
-              : "On request: Meta AI keeps the microphone. Say \"Hey Meta, open \(settings.spokenName)\" (the spoken name set in Wearables Developer Center), ask your question, and the microphone goes back to Meta AI when you're done."
+              : "On request: Meta AI keeps the microphone. Say \"Hey Meta, open the \(settings.spokenName) app\" (the name set in Wearables Developer Center; needs a release-channel build, see README), ask your question, and the microphone goes back to Meta AI when you're done."
           )
         }
 

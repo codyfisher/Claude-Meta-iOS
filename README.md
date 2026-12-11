@@ -45,6 +45,24 @@ Not ported (iOS doesn't allow it): reading notifications, silent SMS/WhatsApp, D
 4. Open the app, add your API key in Settings, tap **Connect glasses**, approve in Meta AI,
    then turn on **Hands-free**.
 
+## "Hey Meta, open the Claude app" (On request mode)
+
+Voice launch only works from a release-channel build, not a Developer Mode one. Meta's
+maintainers say Developer Mode isn't a supported way to test it (meta-wearables-dat-ios #344).
+
+1. Wearables Developer Center: create a project, add the iOS bundle identifier
+   `com.codyfisher.claudeglasses` (or whatever Sideloadly signs it as), set the app name
+   (this is the spoken name; avoid "AI" in it), and turn on **Voice Invocation** under
+   Experimental capabilities. Save.
+2. Create a new version and assign it to a testing release channel with yourself as a tester.
+   The organization has to be verified first.
+3. In GitHub: Settings > Secrets and variables > Actions. Add variable `META_APP_ID`
+   (and `APPLE_TEAM_ID` if Developer Center asks for one) and secret `CLIENT_TOKEN`, then
+   re-run the build.
+4. Install that build, update Meta AI, and register the app (Connect glasses).
+5. In Meta AI > App connections, make sure "Launch with 'Hey Meta'" is on for the app.
+6. Say "Hey Meta, open the Claude app". New names can take over an hour to reach the glasses.
+
 ## Project layout
 
 - `project.yml`: XcodeGen spec (the `.xcodeproj` is generated, not committed)

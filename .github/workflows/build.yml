@@ -31,6 +31,10 @@ jobs:
           xcodegen generate
 
       - name: Build (unsigned)
+        env:
+          META_APP_ID: ${{ vars.META_APP_ID }}
+          CLIENT_TOKEN: ${{ secrets.CLIENT_TOKEN }}
+          APPLE_TEAM_ID: ${{ vars.APPLE_TEAM_ID }}
         run: |
           set -o pipefail
           xcodebuild \
@@ -42,6 +46,9 @@ jobs:
             -derivedDataPath build \
             CODE_SIGNING_ALLOWED=NO \
             CODE_SIGNING_REQUIRED=NO \
+            META_APP_ID="${META_APP_ID:-0}" \
+            CLIENT_TOKEN="${CLIENT_TOKEN:-0}" \
+            DEVELOPMENT_TEAM="${APPLE_TEAM_ID:-}" \
             build 2>&1 | tee xcodebuild.log | grep -E "error:|warning: .*ClaudeGlasses/|BUILD (SUCCEEDED|FAILED)|\*\*" || true
           test -d build/Build/Products/Release-iphoneos/ClaudeGlasses.app
 
