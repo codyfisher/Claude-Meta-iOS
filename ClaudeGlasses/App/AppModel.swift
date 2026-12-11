@@ -50,6 +50,7 @@ final class AppModel: ObservableObject {
     }
     glasses.onVoiceLaunch = { [weak self] in self?.listenForQuestion(fromMeta: true) }
     glasses.onTap = { [weak self] in self?.tapped() }
+    glasses.onSwipeBack = { [weak self] in self?.swipedBack() }
     glasses.start()
   }
 
@@ -119,6 +120,37 @@ final class AppModel: ObservableObject {
   }
 
   /// Temple tap: interrupt Claude if it's talking, otherwise listen for a question.
+  /// Swipe back toggles between Claude and Meta AI. While Claude talks, it stops it.
+  private func swipedBack() {
+    if phase == .speaking {
+      speaker.stop()
+      return
+    }
+    if busy { return }
+    if glasses.isYielding {
+      resumeFromPause()
+      listenForQuestion()
+      return
+    }
+    let askingNow = phase == .awaitingQuestion && Date() < awaitingQuestionUntil
+    if askingNow || (!onDemand && phase == .waiting && glasses.speechState == "started") {
+      // Claude has the mic: hand it to Meta AI.
+      Log.shared.info("swipe: microphone to Meta AI")
+      awaitingQuestionUntil = .distantPast
+      followUpUntil = .distantPast
+      releaseTask?.cancel()
+      if onDemand {
+        glasses.stopListening()
+        phase = .idle
+      } else {
+        pauseForMeta()
+      }
+      Task { await speaker.speak("Meta.") }
+      return
+    }
+    listenForQuestion()
+  }
+
   private func tapped() {
     if phase == .speaking {
       speaker.stop()

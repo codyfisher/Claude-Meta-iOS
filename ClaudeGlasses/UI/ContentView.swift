@@ -94,7 +94,11 @@ struct ContentView: View {
         Button("Connect glasses") { Task { await glasses.register() } }
       }
       if settings.listenMode == "onDemand" {
-        Text("Tap the temple to ask Claude. Meta AI keeps the microphone the rest of the time.")
+        Text(
+          settings.claudeTrigger == "tap"
+            ? "Tap the temple to ask Claude. Meta AI keeps the microphone the rest of the time."
+            : "Swipe back on the temple to ask Claude; swipe back again to hand the mic to Meta AI."
+        )
           .font(.footnote)
           .foregroundStyle(.secondary)
       } else {

@@ -49,6 +49,8 @@ final class GlassesService: ObservableObject {
   var onTranscript: ((String, Bool) -> Void)?
   /// Called when the wearer taps the temple touchpad (Inputs capability).
   var onTap: (() -> Void)?
+  /// Called when the wearer swipes back (toward the ear) on the temple touchpad.
+  var onSwipeBack: (() -> Void)?
   @Published private(set) var inputsState = "off"
   private var wantInputs = false
   private var inputs: Inputs?
@@ -329,10 +331,17 @@ final class GlassesService: ObservableObject {
     }
     if Settings.shared.gestureTest, state == .started, Date().timeIntervalSince(tapAt) < 4 { return }
     if state == .paused, wantInputs, let session {
-      Log.shared.info("glasses: temple tap (session paused by glasses); resuming")
-      tapPending = true
       tapAt = Date()
       session.resume()
+      if Settings.shared.claudeTrigger == "tap" {
+        Log.shared.info("glasses: temple tap (session paused by glasses); resuming")
+        tapPending = true
+      } else {
+        // Swipe is the Claude gesture; a tap stays the glasses' own. The pause still leaves
+        // our recognizer deaf, so refresh it once the session is back.
+        Log.shared.info("glasses: temple tap left to the glasses; resuming")
+        if wantSpeech, !isYielding { refreshSpeech(reason: "after a tap", after: 1) }
+      }
       return
     }
     if state == .started, tapPending {
@@ -464,6 +473,9 @@ final class GlassesService: ObservableObject {
     signal("input \(String(describing: event))")
     if Settings.shared.gestureTest { return }
     switch event {
+    case .nav(direction: .down, source: _, timestampMs: _):
+      Log.shared.info("glasses: swipe back")
+      onSwipeBack?()
     case .select:
       Log.shared.info("glasses: temple tap")
       onTap?()
