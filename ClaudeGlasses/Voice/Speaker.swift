@@ -31,10 +31,21 @@ final class Speaker: NSObject, AVSpeechSynthesizerDelegate {
     isSpeaking = true
     let route = AVAudioSession.sharedInstance().currentRoute.outputs.map(\.portName).joined(separator: ", ")
     Log.shared.info("speaker: \"\(text.prefix(40))\" via \(route.isEmpty ? "?" : route)")
+    // AVSpeechSynthesizer sometimes drops an utterance started right after stopping another
+    // and never calls back. Don't wait forever: give up after a generous estimate.
+    let limit = 4 + Double(text.count) / 8
+    let watchdog = Task { [weak self] in
+      try? await Task.sleep(nanoseconds: UInt64(limit * 1_000_000_000))
+      guard let self, !Task.isCancelled, self.current === utterance else { return }
+      Log.shared.error("speaker: no finish after \(Int(limit))s; moving on")
+      self.synthesizer.stopSpeaking(at: .immediate)
+      self.finish(utterance)
+    }
     await withCheckedContinuation { continuation in
       self.continuation = continuation
       synthesizer.speak(utterance)
     }
+    watchdog.cancel()
     isSpeaking = false
     lastFinished = Date()
     try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)

@@ -219,6 +219,19 @@ final class AppModel: ObservableObject {
     }
   }
 
+  /// Something short enough to say out loud; the full error is in the log.
+  static func spokenError(_ error: Error) -> String {
+    switch error {
+    case BrainError.noKey: return "Add your Anthropic API key in the app's settings first."
+    case BrainError.api(401, _): return "Claude rejected the API key. Check it in settings."
+    case BrainError.api(429, _): return "Claude is rate limiting us. Try again in a minute."
+    case BrainError.api(let status, _) where status >= 500: return "Claude's servers had a problem. Try again."
+    case BrainError.api: return "That request failed. The details are in the app's log."
+    case is URLError: return "I couldn't reach Claude. Check your connection."
+    default: return "Something went wrong. The details are in the app's log."
+    }
+  }
+
   /// True when `heard` is mostly words from `spoken`: the glasses mic picking up the glasses
   /// speaker.
   static func isEcho(_ heard: String, of spoken: String) -> Bool {
@@ -260,7 +273,7 @@ final class AppModel: ObservableObject {
         answer = try await brain.ask(question)
       } catch {
         Log.shared.error("ask failed: \(error.localizedDescription)")
-        answer = .init(text: error.localizedDescription, endsConversation: true)
+        answer = .init(text: Self.spokenError(error), endsConversation: true)
       }
       if !exchanges.isEmpty { exchanges[0].answer = answer.text }
       Log.shared.info("answer: \(answer.text.prefix(160))\(answer.endsConversation ? " [end]" : "")")

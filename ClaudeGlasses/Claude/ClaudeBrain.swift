@@ -36,8 +36,14 @@ final class ClaudeBrain {
   private let maxSteps = 8
   private let idleReset: TimeInterval = 10 * 60
 
+  /// The system prompt is fixed for the life of a conversation. Thinking blocks in the
+  /// history are bound to the prompt they were made under; changing it (it used to carry the
+  /// current minute) makes the API reject the whole conversation.
+  private var conversationSystem: String?
+
   func reset() {
     history.removeAll()
+    conversationSystem = nil
     Log.shared.info("claude: conversation reset")
   }
 
@@ -48,13 +54,23 @@ final class ClaudeBrain {
     if Date().timeIntervalSince(lastActivity) > idleReset || history.count > 40 {
       history.removeAll()
     }
+    if history.isEmpty { conversationSystem = systemPrompt() }
     lastActivity = Date()
-    history.append(["role": "user", "content": question])
+    // The time rides on each question instead of the system prompt (see conversationSystem).
+    history.append(["role": "user", "content": "(\(Self.timestamp())) \(question)"])
     Log.shared.info("claude: asking (\(settings.model), effort \(settings.effort))")
 
     for _ in 0..<maxSteps {
       onStatus?("Thinking…")
-      let response = try await send(key: key)
+      let response: [String: Any]
+      do {
+        response = try await send(key: key)
+      } catch BrainError.api(400, let message) where message.contains("signature") {
+        // Safety net: drop stored thinking blocks and try once more.
+        Log.shared.info("claude: thinking blocks rejected; retrying without them")
+        stripThinking()
+        response = try await send(key: key)
+      }
       guard let content = response["content"] as? [[String: Any]] else {
         throw BrainError.badResponse
       }
@@ -235,7 +251,7 @@ final class ClaudeBrain {
     var body: [String: Any] = [
       "model": settings.model,
       "max_tokens": 4096,
-      "system": systemPrompt(),
+      "system": conversationSystem ?? systemPrompt(),
       "messages": history,
       "tools": tools,
     ]
@@ -270,10 +286,27 @@ final class ClaudeBrain {
 
   // MARK: Prompt
 
-  private func systemPrompt() -> String {
+  private func stripThinking() {
+    history = history.map { message in
+      guard message["role"] as? String == "assistant",
+        let content = message["content"] as? [[String: Any]]
+      else { return message }
+      var copy = message
+      copy["content"] = content.filter {
+        let type = $0["type"] as? String
+        return type != "thinking" && type != "redacted_thinking"
+      }
+      return copy
+    }
+  }
+
+  private static func timestamp() -> String {
     let formatter = DateFormatter()
     formatter.dateFormat = "EEEE, MMMM d, yyyy, h:mm a"
-    let now = formatter.string(from: Date())
+    return formatter.string(from: Date())
+  }
+
+  private func systemPrompt() -> String {
     let name = Settings.shared.userName.trimmingCharacters(in: .whitespaces)
     let who = name.isEmpty ? "" : " The wearer's name is \(name)."
     return """
@@ -296,7 +329,8 @@ final class ClaudeBrain {
       (they said thanks, that's all, or you finished what they asked), end your answer with \(Self.endMarker) \
       and the app stops listening. If you asked them something, leave it off. Never mention the marker.
 
-      Current date and time: \(now) (\(TimeZone.current.identifier)).
+      Each of the user's messages starts with the current date and time in parentheses. Use it \
+      for anything about time or dates, and don't mention it otherwise. Time zone: \(TimeZone.current.identifier).
       """
   }
 
