@@ -1,0 +1,83 @@
+import SwiftUI
+
+struct SettingsView: View {
+  @EnvironmentObject private var model: AppModel
+  @EnvironmentObject private var glasses: GlassesService
+  @EnvironmentObject private var settings: Settings
+  @Environment(\.dismiss) private var dismiss
+  @State private var keyDraft = ""
+
+  var body: some View {
+    NavigationStack {
+      Form {
+        Section {
+          SecureField(settings.hasAPIKey ? "Key saved (enter to replace)" : "sk-ant-…", text: $keyDraft)
+            .textInputAutocapitalization(.never)
+            .autocorrectionDisabled()
+          Button("Save key") {
+            settings.setAPIKey(keyDraft)
+            keyDraft = ""
+          }
+          .disabled(keyDraft.isEmpty)
+          if settings.hasAPIKey {
+            Button("Remove key", role: .destructive) { settings.setAPIKey("") }
+          }
+        } header: {
+          Text("Anthropic API key")
+        } footer: {
+          Text("Stored in the iPhone Keychain on this device only. Get one at platform.claude.com.")
+        }
+
+        Section("Claude") {
+          Picker("Model", selection: $settings.model) {
+            ForEach(Settings.models, id: \.self) { Text($0) }
+          }
+          Picker("Effort", selection: $settings.effort) {
+            ForEach(Settings.efforts, id: \.self) { Text($0) }
+          }
+          TextField("Your name (optional)", text: $settings.userName)
+          Button("Start a new conversation") { model.newConversation() }
+        }
+
+        Section("Voice") {
+          VStack(alignment: .leading) {
+            Text("Speaking rate")
+            Slider(value: $settings.speechRate, in: 0.4...0.62)
+          }
+          Button("Test voice") { model.testVoice() }
+        }
+
+        Section {
+          Button("Test glasses photo") { model.testPhoto() }
+            .disabled(!glasses.isRegistered)
+          if glasses.isRegistered {
+            Button("Disconnect from Meta AI", role: .destructive) {
+              Task { await glasses.unregister() }
+            }
+          }
+          Toggle("Use simulated glasses", isOn: $settings.useMockGlasses)
+        } header: {
+          Text("Glasses")
+        } footer: {
+          Text(
+            "Simulated glasses use the phone's back camera and let you type what the glasses \"hear\". Quit and reopen the app after changing this."
+          )
+        }
+
+        Section("About") {
+          Text(
+            "iOS port of martucc/rayban-claude (MIT). Not affiliated with Meta or Anthropic."
+          )
+          .font(.footnote)
+          .foregroundStyle(.secondary)
+        }
+      }
+      .navigationTitle("Settings")
+      .toolbar {
+        ToolbarItem(placement: .confirmationAction) {
+          Button("Done") { dismiss() }
+        }
+      }
+    }
+  }
+}

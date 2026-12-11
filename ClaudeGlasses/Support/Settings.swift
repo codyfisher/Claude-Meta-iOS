@@ -1,0 +1,45 @@
+import Foundation
+
+/// User settings. Everything except the API key lives in UserDefaults; the key lives in
+/// the Keychain.
+final class Settings: ObservableObject {
+  static let shared = Settings()
+
+  static let models = ["claude-sonnet-5-5", "claude-haiku-5-5", "claude-opus-5-5"]
+  static let efforts = ["low", "medium", "high"]
+  static let wakeWords = ["claude", "hey claude"]
+
+  private let defaults = UserDefaults.standard
+
+  @Published var model: String { didSet { defaults.set(model, forKey: "model") } }
+  @Published var effort: String { didSet { defaults.set(effort, forKey: "effort") } }
+  @Published var userName: String { didSet { defaults.set(userName, forKey: "userName") } }
+  @Published var handsFree: Bool { didSet { defaults.set(handsFree, forKey: "handsFree") } }
+  @Published var speechRate: Double { didSet { defaults.set(speechRate, forKey: "speechRate") } }
+  /// Read once at launch: MockDeviceKit has to be switched on before anything talks to
+  /// the SDK, so changing this takes effect the next time the app starts.
+  @Published var useMockGlasses: Bool {
+    didSet { defaults.set(useMockGlasses, forKey: "useMockGlasses") }
+  }
+
+  @Published private(set) var hasAPIKey: Bool
+
+  private init() {
+    _model = Published(initialValue: defaults.string(forKey: "model") ?? "claude-sonnet-5-5")
+    _effort = Published(initialValue: defaults.string(forKey: "effort") ?? "low")
+    _userName = Published(initialValue: defaults.string(forKey: "userName") ?? "")
+    _handsFree = Published(initialValue: defaults.object(forKey: "handsFree") as? Bool ?? true)
+    _speechRate = Published(initialValue: defaults.object(forKey: "speechRate") as? Double ?? 0.52)
+    _useMockGlasses = Published(initialValue: defaults.bool(forKey: "useMockGlasses"))
+    _hasAPIKey = Published(initialValue: !(Keychain.read("anthropic_api_key") ?? "").isEmpty)
+  }
+
+  var apiKey: String? { Keychain.read("anthropic_api_key") }
+
+  func setAPIKey(_ key: String) {
+    let trimmed = key.trimmingCharacters(in: .whitespacesAndNewlines)
+    Keychain.write("anthropic_api_key", value: trimmed)
+    hasAPIKey = !trimmed.isEmpty
+    Log.shared.info(trimmed.isEmpty ? "API key cleared" : "API key saved")
+  }
+}
