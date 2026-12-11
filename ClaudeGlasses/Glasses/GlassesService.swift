@@ -57,6 +57,16 @@ final class GlassesService: ObservableObject {
   /// resume at once and treat it as the tap once the session is running again.
   private var tapPending = false
   private var tapAt = Date.distantPast
+  private var lastSignalAt = Date.distantPast
+
+  /// Gesture test: log one line per glasses signal with the gap since the previous one.
+  private func signal(_ what: String) {
+    guard Settings.shared.gestureTest else { return }
+    let now = Date()
+    let gap = lastSignalAt == .distantPast ? "" : String(format: " (+%.2fs)", now.timeIntervalSince(lastSignalAt))
+    lastSignalAt = now
+    Log.shared.info("GESTURE \(what)\(gap)")
+  }
   /// When the current session first reached "started". Speech attached in the first instant
   /// after that can fail, so new sessions get a short settle time; running ones don't.
   private var sessionStartedAt = Date.distantPast
@@ -296,6 +306,14 @@ final class GlassesService: ObservableObject {
   private func sessionChanged(_ state: DeviceSessionState) {
     sessionState = String(describing: state)
     Log.shared.info("glasses: session -> \(sessionState)")
+    signal("session \(sessionState)")
+    if Settings.shared.gestureTest, state == .paused, let session {
+      // Resume so the next gesture can be seen too, but don't treat this as a tap.
+      tapAt = Date()
+      session.resume()
+      return
+    }
+    if Settings.shared.gestureTest, state == .started, Date().timeIntervalSince(tapAt) < 4 { return }
     if state == .paused, wantInputs, let session {
       Log.shared.info("glasses: temple tap (session paused by glasses); resuming")
       tapPending = true
@@ -401,6 +419,8 @@ final class GlassesService: ObservableObject {
   }
 
   private func handle(_ event: InputEvent) {
+    signal("input \(String(describing: event))")
+    if Settings.shared.gestureTest { return }
     switch event {
     case .select:
       Log.shared.info("glasses: temple tap")
@@ -487,6 +507,7 @@ final class GlassesService: ObservableObject {
     deviceSummary = "\(link) · \(worn) · \(hinge) · \(battery)"
 
     if previous != state {
+      signal("device \(deviceSummary)")
       Log.shared.info(
         "glasses: \(name) \(deviceSummary), compatibility \(String(describing: state.compatibility)), thermal \(String(describing: state.thermalLevel))"
       )

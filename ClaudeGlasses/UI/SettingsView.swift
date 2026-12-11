@@ -158,6 +158,16 @@ struct SettingsView: View {
         }
 
         Section {
+          Toggle("Gesture test (log only)", isOn: $settings.gestureTest)
+        } header: {
+          Text("Diagnostics")
+        } footer: {
+          Text(
+            "While on, taps don't start Claude. Every pause, touch event and device change is logged as a GESTURE line with the time since the last one. Turn it off when you're done."
+          )
+        }
+
+        Section {
           Button("Test glasses photo") { model.testPhoto() }
             .disabled(!glasses.isRegistered)
           if glasses.isRegistered {

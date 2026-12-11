@@ -26,6 +26,8 @@ final class Settings: ObservableObject {
   @Published var spokenName: String { didSet { defaults.set(spokenName, forKey: "spokenName") } }
   /// Temple tap starts a question (and stops Claude mid-answer).
   @Published var tapToTalk: Bool { didSet { defaults.set(tapToTalk, forKey: "tapToTalk") } }
+  /// Log every glasses signal (pauses, touch events, device state) without acting on taps.
+  @Published var gestureTest: Bool { didSet { defaults.set(gestureTest, forKey: "gestureTest") } }
   /// How long "always" mode steps aside after hearing "Hey Meta".
   @Published var metaPauseSeconds: Double {
     didSet { defaults.set(metaPauseSeconds, forKey: "metaPauseSeconds") }
@@ -55,6 +57,7 @@ final class Settings: ObservableObject {
     _listenMode = Published(initialValue: defaults.string(forKey: "listenMode") ?? "always")
     _spokenName = Published(initialValue: defaults.string(forKey: "spokenName") ?? "Claude")
     _tapToTalk = Published(initialValue: defaults.object(forKey: "tapToTalk") as? Bool ?? true)
+    _gestureTest = Published(initialValue: false)
     _metaPauseSeconds = Published(
       initialValue: defaults.object(forKey: "metaPauseSeconds") as? Double ?? 45)
     _customInstructions = Published(initialValue: defaults.string(forKey: "customInstructions") ?? "")
