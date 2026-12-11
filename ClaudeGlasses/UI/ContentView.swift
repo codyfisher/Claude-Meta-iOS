@@ -81,9 +81,9 @@ struct ContentView: View {
   private var glassesSection: some View {
     Section("Glasses") {
       row("Meta AI", glasses.isRegistered ? "Connected" : glasses.registration)
-      row("Devices", "\(glasses.deviceCount)")
+      row("Glasses", glasses.deviceCount == 0 ? "None found" : glasses.deviceSummary)
       row("Session", glasses.sessionState)
-      row("Listening", glasses.speechState)
+      row("Speech", glasses.speechState + (glasses.lastTranscriptAt.map { " · heard \(Self.ago($0))" } ?? ""))
       row("Status", model.phase.rawValue + (model.status.isEmpty ? "" : " · \(model.status)"))
       if !model.lastHeard.isEmpty {
         row("Heard", model.lastHeard)
@@ -123,6 +123,11 @@ struct ContentView: View {
       Text(value).multilineTextAlignment(.trailing)
     }
     .font(.subheadline)
+  }
+
+  private static func ago(_ date: Date) -> String {
+    let seconds = Int(Date().timeIntervalSince(date))
+    return seconds < 60 ? "\(seconds)s ago" : "\(seconds / 60)m ago"
   }
 
   private func sendTyped() {

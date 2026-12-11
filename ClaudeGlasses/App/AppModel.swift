@@ -6,7 +6,7 @@ import SwiftUI
 final class AppModel: ObservableObject {
   enum Phase: String {
     case idle = "Idle"
-    case waiting = "Listening for \"Claude\""
+    case waiting = "Waiting for \"Claude\""
     case awaitingQuestion = "Go ahead…"
     case thinking = "Thinking…"
     case speaking = "Speaking"

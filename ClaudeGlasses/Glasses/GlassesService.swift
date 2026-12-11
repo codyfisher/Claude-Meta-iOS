@@ -33,6 +33,9 @@ final class GlassesService: ObservableObject {
   @Published private(set) var deviceCount = 0
   @Published private(set) var sessionState = "none"
   @Published private(set) var speechState = "off"
+  /// One-line state of the glasses themselves: link, worn, hinge, battery.
+  @Published private(set) var deviceSummary = "No glasses"
+  @Published private(set) var lastTranscriptAt: Date?
   @Published private(set) var lastPhoto: UIImage?
   /// Meta AI permission state per capability: "Granted", "Not granted", or "Unknown".
   @Published private(set) var permissions: [Permission: String] = [:]
@@ -44,7 +47,12 @@ final class GlassesService: ObservableObject {
   private var speech: Speech?
   private var wantSpeech = false
   private var speechHasStarted = false
-  private var reviving = false
+  private var recovery: Task<Void, Never>?
+  private var watchedDevice: DeviceIdentifier?
+  private var deviceTokens = ListenerTokenBag()
+  private var lastDeviceState: DeviceState?
+  private var linkConnected = false
+  private var lastPartialLog = Date.distantPast
   private var observers: [Task<Void, Never>] = []
   private var sessionTokens = ListenerTokenBag()
   private var speechTokens = ListenerTokenBag()
@@ -64,6 +72,7 @@ final class GlassesService: ObservableObject {
         for await ids in Wearables.shared.devicesStream() {
           self?.deviceCount = ids.count
           Log.shared.info("glasses: \(ids.count) device(s) known")
+          self?.watch(ids.first)
         }
       })
   }
@@ -237,16 +246,91 @@ final class GlassesService: ObservableObject {
     Log.shared.info("glasses: session -> \(sessionState)")
     guard state == .stopped else { return }
     session = nil
-    speech = nil
-    speechHasStarted = false
-    speechState = "off"
+    clearSpeech()
     if wantSpeech {
-      // Folded, taken off, or out of range. Try again in a bit.
-      Task { [weak self] in
-        try? await Task.sleep(nanoseconds: 5_000_000_000)
-        guard let self, self.wantSpeech, self.session == nil else { return }
-        await self.startListening()
+      // Folded, taken off, or out of range. Recovery waits for the link to come back.
+      scheduleSpeechRecovery(reason: "session stopped", firstDelay: 3)
+    }
+  }
+
+  // MARK: Device state
+
+  /// Follows the glasses' own state (Bluetooth link, worn, hinge, battery) so the app knows
+  /// whether the glasses are really there before it asks them to do anything.
+  private func watch(_ id: DeviceIdentifier?) {
+    guard id != watchedDevice else { return }
+    watchedDevice = id
+    let old = deviceTokens
+    deviceTokens = ListenerTokenBag()
+    Task { await old.cancelAll() }
+    guard let id, let device = Wearables.shared.deviceForIdentifier(id) else {
+      deviceSummary = "No glasses"
+      linkConnected = false
+      return
+    }
+    let name = device.nameOrId()
+    Log.shared.info(
+      "glasses: watching \(name), type \(String(describing: device.deviceType())), compatibility \(String(describing: device.compatibility()))"
+    )
+    apply(
+      DeviceState(
+        linkState: device.linkState, compatibility: device.compatibility(),
+        batteryLevel: device.batteryLevel, chargingState: device.chargingState,
+        donState: device.donState, hingeState: device.hingeState, thermalLevel: device.thermalLevel),
+      name: name)
+    device.addDeviceStateListener { [weak self] state in
+      Task { @MainActor in self?.apply(state, name: name) }
+    }.store(in: deviceTokens)
+  }
+
+  private func apply(_ state: DeviceState, name: String) {
+    let previous = lastDeviceState
+    lastDeviceState = state
+
+    let link: String
+    switch state.linkState {
+    case .connected: link = "connected"
+    case .connecting: link = "connecting"
+    case .disconnected: link = "disconnected"
+    }
+    let worn: String
+    switch state.donState {
+    case .donned: worn = "worn"
+    case .doffed: worn = "not worn"
+    case .unknown: worn = "worn?"
+    }
+    let hinge: String
+    switch state.hingeState {
+    case .open: hinge = "open"
+    case .closed: hinge = "folded"
+    case .unknown: hinge = "hinge?"
+    }
+    let battery = state.batteryLevel.map { "\($0)%" } ?? "battery?"
+    deviceSummary = "\(link) · \(worn) · \(hinge) · \(battery)"
+
+    if previous != state {
+      Log.shared.info(
+        "glasses: \(name) \(deviceSummary), compatibility \(String(describing: state.compatibility)), thermal \(String(describing: state.thermalLevel))"
+      )
+    }
+    if previous?.compatibility != state.compatibility {
+      switch state.compatibility {
+      case .deviceUpdateRequired:
+        Log.shared.error("glasses: firmware update required. Update the glasses in Meta AI.")
+      case .sdkUpdateRequired:
+        Log.shared.error("glasses: this app's toolkit is too old for the glasses firmware.")
+      default: break
       }
+    }
+
+    let connected = state.linkState == .connected
+    if connected, !linkConnected {
+      linkConnected = true
+      if wantSpeech, speech?.state != .started {
+        scheduleSpeechRecovery(reason: "glasses link connected", firstDelay: 2)
+      }
+    } else if !connected {
+      linkConnected = false
     }
   }
 
@@ -261,13 +345,21 @@ final class GlassesService: ObservableObject {
     } catch {
       speechState = "error"
       Log.shared.error("glasses: listening failed: \(error.localizedDescription)")
+      scheduleSpeechRecovery(reason: "start failed", firstDelay: 3)
     }
   }
 
   func stopListening() {
     wantSpeech = false
+    recovery?.cancel()
+    recovery = nil
+    clearSpeech()
+  }
+
+  /// Stops and detaches the recognizer and drops its listeners.
+  private func clearSpeech() {
     speech?.stop()
-    try? session?.removeSpeech()
+    if speech != nil { try? session?.removeSpeech() }
     speech = nil
     speechHasStarted = false
     speechState = "off"
@@ -286,37 +378,89 @@ final class GlassesService: ObservableObject {
     speech = newSpeech
     speechHasStarted = false
     newSpeech.transcriptionPublisher.listen { [weak self] result in
-      Task { @MainActor in self?.onTranscript?(result.text, result.isFinal) }
+      Task { @MainActor in self?.transcribed(result) }
     }.store(in: speechTokens)
     newSpeech.statePublisher.listen { [weak self] state in
       Task { @MainActor in self?.speechChanged(state) }
     }.store(in: speechTokens)
-    newSpeech.errorPublisher.listen { error in
-      Log.shared.error("glasses: speech error: \(error.description)")
+    newSpeech.errorPublisher.listen { [weak self] error in
+      Task { @MainActor in self?.speechFailed(error) }
     }.store(in: speechTokens)
+    newSpeech.localePublisher.listen { locale in
+      Log.shared.info("glasses: speech locale \(locale)")
+    }.store(in: speechTokens)
+    Log.shared.info("glasses: speech attached, starting")
     newSpeech.start()
+  }
+
+  private func transcribed(_ result: TranscriptionResult) {
+    lastTranscriptAt = Date()
+    if !result.isFinal, Date().timeIntervalSince(lastPartialLog) > 2 {
+      lastPartialLog = Date()
+      Log.shared.info("glasses: partial \"\(result.text)\"")
+    }
+    onTranscript?(result.text, result.isFinal)
   }
 
   private func speechChanged(_ state: SpeechState) {
     speechState = state.description
     Log.shared.info("glasses: speech -> \(speechState)")
     if state == .started { speechHasStarted = true }
-    // Taking a photo can knock the recognizer over. Bring it back.
-    if state == .stopped, speechHasStarted, wantSpeech { reviveSpeech() }
+    // Speech stops when the link drops, after a photo, or when it fails to start.
+    if state == .stopped, wantSpeech {
+      scheduleSpeechRecovery(reason: speechHasStarted ? "speech stopped" : "speech never started")
+    }
   }
 
-  private func reviveSpeech() {
-    guard !reviving else { return }
-    reviving = true
-    Task { [weak self] in
-      for attempt in 1...5 {
-        try? await Task.sleep(nanoseconds: 1_500_000_000)
-        guard let self, self.wantSpeech, let speech = self.speech else { break }
-        guard speech.state == .stopped else { break }
-        Log.shared.info("glasses: restarting speech (attempt \(attempt))")
-        speech.start()
+  private func speechFailed(_ error: SpeechError) {
+    Log.shared.error("glasses: speech error: \(error.description)")
+    switch error {
+    case .unavailable:
+      speechState = "unavailable"
+    case .alreadyListening:
+      break
+    default:
+      if wantSpeech { scheduleSpeechRecovery(reason: "speech error \(error.description)") }
+    }
+  }
+
+  /// Brings the recognizer back after it stops or fails. Meta's sample app notes that speech
+  /// started in the window right after a session starts, before the glasses are really
+  /// there, fails with "device disconnected" and never retries on its own. So: wait, check
+  /// the Bluetooth link, detach, and attach again with backoff. If the link is down, stop
+  /// trying; the link-connected event starts recovery again.
+  private func scheduleSpeechRecovery(reason: String, firstDelay: Double = 2) {
+    guard wantSpeech, recovery == nil else { return }
+    Log.shared.info("glasses: speech recovery scheduled (\(reason))")
+    recovery = Task { [weak self] in
+      var delay = firstDelay
+      for attempt in 1...6 {
+        try? await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000))
+        guard let self, self.wantSpeech, !Task.isCancelled else { return }
+        if self.speech?.state == .started {
+          Log.shared.info("glasses: speech is running, recovery done")
+          break
+        }
+        if self.lastDeviceState != nil, !self.linkConnected {
+          Log.shared.info("glasses: waiting for the glasses link before retrying speech")
+          break
+        }
+        Log.shared.info("glasses: reattaching speech (attempt \(attempt))")
+        self.clearSpeech()
+        do {
+          let session = try await self.connect()
+          try self.attachSpeech(to: session)
+        } catch {
+          Log.shared.error("glasses: reattach failed: \(error.localizedDescription)")
+        }
+        try? await Task.sleep(nanoseconds: 4_000_000_000)
+        if self.speech?.state == .started {
+          Log.shared.info("glasses: speech back up")
+          break
+        }
+        delay = min(delay * 2, 20)
       }
-      self?.reviving = false
+      self?.recovery = nil
     }
   }
 
