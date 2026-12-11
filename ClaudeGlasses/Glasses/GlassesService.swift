@@ -55,6 +55,13 @@ final class GlassesService: ObservableObject {
   private var lastDeviceState: DeviceState?
   private var linkConnected = false
   private var lastPartialLog = Date.distantPast
+  /// Last time the recognizer produced actual words (it also sends empty partials).
+  private var lastWordsAt = Date()
+  private var lastRefreshAt = Date.distantPast
+  private var watchdog: Task<Void, Never>?
+  /// How long the recognizer can go without words before we quietly restart it. "Hey Meta"
+  /// leaves it reporting "started" while it only sends empty text.
+  private let deafAfter: TimeInterval = 60
   private var observers: [Task<Void, Never>] = []
   private var sessionTokens = ListenerTokenBag()
   private var speechTokens = ListenerTokenBag()
@@ -354,6 +361,8 @@ final class GlassesService: ObservableObject {
 
   func startListening() async {
     wantSpeech = true
+    lastWordsAt = Date()
+    startWatchdog()
     do {
       try await ensurePermission(.microphone)
       let session = try await connect()
@@ -370,6 +379,8 @@ final class GlassesService: ObservableObject {
 
   func stopListening() {
     wantSpeech = false
+    watchdog?.cancel()
+    watchdog = nil
     recovery?.cancel()
     recovery = nil
     clearSpeech()
@@ -413,12 +424,49 @@ final class GlassesService: ObservableObject {
   }
 
   private func transcribed(_ result: TranscriptionResult) {
+    let text = result.text.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !text.isEmpty else { return }  // idle heartbeat, not speech
     lastTranscriptAt = Date()
+    lastWordsAt = Date()
     if !result.isFinal, Date().timeIntervalSince(lastPartialLog) > 2 {
       lastPartialLog = Date()
-      Log.shared.info("glasses: partial \"\(result.text)\"")
+      Log.shared.info("glasses: partial \"\(text)\"")
     }
-    onTranscript?(result.text, result.isFinal)
+    onTranscript?(text, result.isFinal)
+  }
+
+  /// Restarts the recognizer after `delay` seconds: detach, attach, start. Used after
+  /// "Hey Meta" (Meta AI takes the mic and ours comes back deaf) and by the watchdog.
+  /// `ifQuietFor` skips the restart if words were heard more recently than that, so a
+  /// recognizer that's clearly working isn't interrupted.
+  func refreshSpeech(reason: String, after delay: Double = 0, ifQuietFor quiet: TimeInterval = 0) {
+    Task { [weak self] in
+      if delay > 0 { try? await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000)) }
+      guard let self, self.wantSpeech, self.recovery == nil, self.session != nil else { return }
+      guard Date().timeIntervalSince(self.lastWordsAt) >= quiet else { return }
+      self.lastRefreshAt = Date()
+      self.lastWordsAt = Date()
+      Log.shared.info("glasses: restarting speech (\(reason))")
+      self.clearSpeech()
+      self.scheduleSpeechRecovery(reason: reason, firstDelay: 0.5)
+    }
+  }
+
+  private func startWatchdog() {
+    guard watchdog == nil else { return }
+    watchdog = Task { [weak self] in
+      while !Task.isCancelled {
+        try? await Task.sleep(nanoseconds: 15_000_000_000)
+        guard let self else { return }
+        guard self.wantSpeech, self.speech?.state == .started, self.linkConnected else { continue }
+        let now = Date()
+        if now.timeIntervalSince(self.lastWordsAt) > self.deafAfter,
+          now.timeIntervalSince(self.lastRefreshAt) > self.deafAfter
+        {
+          self.refreshSpeech(reason: "no words for \(Int(self.deafAfter))s")
+        }
+      }
+    }
   }
 
   private func speechChanged(_ state: SpeechState) {

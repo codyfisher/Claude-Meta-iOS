@@ -16,6 +16,10 @@ final class Settings: ObservableObject {
   @Published var userName: String { didSet { defaults.set(userName, forKey: "userName") } }
   @Published var handsFree: Bool { didSet { defaults.set(handsFree, forKey: "handsFree") } }
   @Published var speechRate: Double { didSet { defaults.set(speechRate, forKey: "speechRate") } }
+  /// AVSpeechSynthesisVoice identifier; empty means "best installed US English voice".
+  @Published var voiceID: String { didSet { defaults.set(voiceID, forKey: "voiceID") } }
+  @Published var haURL: String { didSet { defaults.set(haURL, forKey: "haURL") } }
+  @Published private(set) var hasHAToken: Bool
   /// Read once at launch: MockDeviceKit has to be switched on before anything talks to
   /// the SDK, so changing this takes effect the next time the app starts.
   @Published var useMockGlasses: Bool {
@@ -31,6 +35,9 @@ final class Settings: ObservableObject {
     _handsFree = Published(initialValue: defaults.object(forKey: "handsFree") as? Bool ?? true)
     _speechRate = Published(initialValue: defaults.object(forKey: "speechRate") as? Double ?? 0.52)
     _useMockGlasses = Published(initialValue: defaults.bool(forKey: "useMockGlasses"))
+    _voiceID = Published(initialValue: defaults.string(forKey: "voiceID") ?? "")
+    _haURL = Published(initialValue: defaults.string(forKey: "haURL") ?? "")
+    _hasHAToken = Published(initialValue: !(Keychain.read("ha_token") ?? "").isEmpty)
     _hasAPIKey = Published(initialValue: !(Keychain.read("anthropic_api_key") ?? "").isEmpty)
   }
 
@@ -41,5 +48,18 @@ final class Settings: ObservableObject {
     Keychain.write("anthropic_api_key", value: trimmed)
     hasAPIKey = !trimmed.isEmpty
     Log.shared.info(trimmed.isEmpty ? "API key cleared" : "API key saved")
+  }
+
+  var haToken: String? { Keychain.read("ha_token") }
+
+  func setHAToken(_ token: String) {
+    let trimmed = token.trimmingCharacters(in: .whitespacesAndNewlines)
+    Keychain.write("ha_token", value: trimmed)
+    hasHAToken = !trimmed.isEmpty
+    Log.shared.info(trimmed.isEmpty ? "Home Assistant token cleared" : "Home Assistant token saved")
+  }
+
+  var homeAssistantConfigured: Bool {
+    hasHAToken && URL(string: haURL.trimmingCharacters(in: .whitespaces))?.host != nil
   }
 }

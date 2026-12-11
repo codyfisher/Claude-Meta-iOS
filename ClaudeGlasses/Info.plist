@@ -64,6 +64,14 @@
 		<string>bluetooth-peripheral</string>
 		<string>processing</string>
 	</array>
+	<key>NSAppTransportSecurity</key>
+	<dict>
+		<!-- Home Assistant usually runs on plain http on the home network (any hostname or IP the user enters). -->
+		<key>NSAllowsArbitraryLoads</key>
+		<true/>
+		<key>NSAllowsLocalNetworking</key>
+		<true/>
+	</dict>
 	<key>NSBluetoothAlwaysUsageDescription</key>
 	<string>Claude Glasses connects to your Meta glasses over Bluetooth.</string>
 	<key>NSLocalNetworkUsageDescription</key>

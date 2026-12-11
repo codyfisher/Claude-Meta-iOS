@@ -7,6 +7,8 @@ struct SettingsView: View {
   @EnvironmentObject private var settings: Settings
   @Environment(\.dismiss) private var dismiss
   @State private var keyDraft = ""
+  @State private var haTokenDraft = ""
+  @State private var haStatus = ""
 
   var body: some View {
     NavigationStack {
@@ -41,11 +43,53 @@ struct SettingsView: View {
         }
 
         Section("Voice") {
+          NavigationLink {
+            VoicePickerView()
+          } label: {
+            HStack {
+              Text("Voice")
+              Spacer()
+              Text(settings.voiceID.isEmpty ? "Automatic" : (Speaker.selectedVoice()?.name ?? "?"))
+                .foregroundStyle(.secondary)
+            }
+          }
           VStack(alignment: .leading) {
             Text("Speaking rate")
             Slider(value: $settings.speechRate, in: 0.4...0.62)
           }
           Button("Test voice") { model.testVoice() }
+        }
+
+        Section {
+          TextField("http://ha.internal:8123", text: $settings.haURL)
+            .keyboardType(.URL)
+            .textInputAutocapitalization(.never)
+            .autocorrectionDisabled()
+          SecureField(settings.hasHAToken ? "Token saved (enter to replace)" : "Long-lived access token", text: $haTokenDraft)
+            .textInputAutocapitalization(.never)
+            .autocorrectionDisabled()
+          Button("Save token") {
+            settings.setHAToken(haTokenDraft)
+            haTokenDraft = ""
+          }
+          .disabled(haTokenDraft.isEmpty)
+          Button("Test connection") {
+            haStatus = "Testing…"
+            Task { haStatus = await HomeAssistant.ping() }
+          }
+          .disabled(!settings.homeAssistantConfigured)
+          if !haStatus.isEmpty {
+            Text(haStatus).font(.footnote).foregroundStyle(.secondary)
+          }
+          if settings.hasHAToken {
+            Button("Remove token", role: .destructive) { settings.setHAToken("") }
+          }
+        } header: {
+          Text("Home Assistant")
+        } footer: {
+          Text(
+            "Create a token in Home Assistant under your profile > Security > Long-lived access tokens. A local address only works on your home Wi-Fi. Claude asks before unlocking doors, opening the garage, or disarming an alarm."
+          )
         }
 
         Section {

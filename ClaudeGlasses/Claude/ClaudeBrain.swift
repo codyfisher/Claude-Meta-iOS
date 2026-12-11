@@ -67,7 +67,8 @@ final class ClaudeBrain {
         for block in content where block["type"] as? String == "tool_use" {
           let id = block["id"] as? String ?? ""
           let name = block["name"] as? String ?? ""
-          results.append(await runTool(name: name, id: id))
+          let input = block["input"] as? [String: Any] ?? [:]
+          results.append(await runTool(name: name, id: id, input: input))
         }
         history.append(["role": "user", "content": results])
       case "pause_turn":
@@ -88,6 +89,54 @@ final class ClaudeBrain {
   // MARK: Tools
 
   private var tools: [[String: Any]] {
+    var tools = baseTools
+    if Settings.shared.homeAssistantConfigured { tools += homeAssistantTools }
+    return tools
+  }
+
+  private var homeAssistantTools: [[String: Any]] {
+    [
+      [
+        "name": "ha_find_entities",
+        "description":
+          "Search the user's Home Assistant entities. Returns lines of 'entity_id | friendly name | state'. Use it to find the right entity before changing anything, or to answer questions like 'is the back door locked'.",
+        "input_schema": [
+          "type": "object",
+          "properties": [
+            "search": ["type": "string", "description": "Words to match in the entity id or name, e.g. 'fireplace' or 'kitchen light'."],
+            "domain": ["type": "string", "description": "Optional domain filter, e.g. light, switch, lock, cover, climate, sensor, binary_sensor."],
+          ] as [String: Any],
+        ] as [String: Any],
+      ],
+      [
+        "name": "ha_get_state",
+        "description": "Full state and attributes of one Home Assistant entity.",
+        "input_schema": [
+          "type": "object",
+          "properties": ["entity_id": ["type": "string"]] as [String: Any],
+          "required": ["entity_id"],
+        ] as [String: Any],
+      ],
+      [
+        "name": "ha_call_service",
+        "description":
+          "Call a Home Assistant service (action), e.g. domain 'light' service 'turn_on'. Unlocking, opening a garage door or gate, and disarming an alarm are refused unless 'confirmed' is true: ask the user out loud first and only set confirmed after they clearly say yes.",
+        "input_schema": [
+          "type": "object",
+          "properties": [
+            "domain": ["type": "string"],
+            "service": ["type": "string"],
+            "entity_id": ["type": "string"],
+            "data": ["type": "object", "description": "Extra service data, e.g. {\"brightness_pct\": 40} or {\"temperature\": 68}."],
+            "confirmed": ["type": "boolean", "description": "True only after the user said yes to a security-sensitive action."],
+          ] as [String: Any],
+          "required": ["domain", "service"],
+        ] as [String: Any],
+      ],
+    ]
+  }
+
+  private var baseTools: [[String: Any]] {
     [
       [
         "type": "web_search_20260318",
@@ -105,8 +154,39 @@ final class ClaudeBrain {
     ]
   }
 
-  private func runTool(name: String, id: String) async -> [String: Any] {
+  private func runTool(name: String, id: String, input: [String: Any]) async -> [String: Any] {
     switch name {
+    case "ha_find_entities":
+      onStatus?("Checking the house…")
+      return await homeAssistant(id) {
+        try await HomeAssistant.findEntities(
+          search: input["search"] as? String, domain: input["domain"] as? String)
+      }
+    case "ha_get_state":
+      onStatus?("Checking the house…")
+      let entity = input["entity_id"] as? String ?? ""
+      return await homeAssistant(id) { try await HomeAssistant.state(of: entity) }
+    case "ha_call_service":
+      let domain = input["domain"] as? String ?? ""
+      let service = input["service"] as? String ?? ""
+      let entity = input["entity_id"] as? String ?? ""
+      let confirmed = input["confirmed"] as? Bool ?? false
+      if HomeAssistant.needsConfirmation(domain: domain, service: service, entityID: entity),
+        !confirmed
+      {
+        Log.shared.info("ha: \(domain).\(service) \(entity) held for confirmation")
+        return Self.textResult(
+          id,
+          "Not done. This action needs the user's spoken confirmation. Ask them, briefly, and call again with confirmed=true only if they say yes.",
+          error: true)
+      }
+      onStatus?("Updating the house…")
+      Log.shared.info("ha: calling \(domain).\(service) \(entity)")
+      let data = input["data"] as? [String: Any] ?? [:]
+      return await homeAssistant(id) {
+        try await HomeAssistant.callService(
+          domain: domain, service: service, entityID: entity, data: data)
+      }
     case "look":
       onStatus?("Looking…")
       guard let look else { return Self.textResult(id, "The camera isn't connected.", error: true) }
@@ -133,6 +213,14 @@ final class ClaudeBrain {
       }
     default:
       return Self.textResult(id, "Unknown tool \(name).", error: true)
+    }
+  }
+
+  private func homeAssistant(_ id: String, _ work: () async throws -> String) async -> [String: Any] {
+    do {
+      return Self.textResult(id, try await work())
+    } catch {
+      return Self.textResult(id, error.localizedDescription, error: true)
     }
   }
 
@@ -203,12 +291,23 @@ final class ClaudeBrain {
       - look: see what's in front of them. Use it on your own whenever the question is about something \
       they can see. Don't announce it; the app already says it's looking.
       - web_search: for anything current, like news, prices, hours, scores or weather.
-
+      \(homeAssistantPrompt)
       Ending: after you answer, the app keeps listening for a follow-up. If you don't expect a reply \
       (they said thanks, that's all, or you finished what they asked), end your answer with \(Self.endMarker) \
       and the app stops listening. If you asked them something, leave it off. Never mention the marker.
 
       Current date and time: \(now) (\(TimeZone.current.identifier)).
+      """
+  }
+
+  private var homeAssistantPrompt: String {
+    guard Settings.shared.homeAssistantConfigured else { return "" }
+    return """
+      - Home Assistant (ha_find_entities, ha_get_state, ha_call_service): control and check the \
+      user's house. Find the entity first unless you already know its id. After a change, confirm \
+      in a few words ("Fireplace is on."). Never unlock a door, open a garage door or gate, or disarm \
+      an alarm without asking first and hearing yes. If Home Assistant is unreachable, say so; they're \
+      probably away from home Wi-Fi.
       """
   }
 

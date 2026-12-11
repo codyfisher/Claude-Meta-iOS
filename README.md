@@ -6,7 +6,7 @@ Claude on Ray-Ban Meta glasses, from an iPhone. An iOS port of
 
 Not affiliated with Meta or Anthropic. Personal use only.
 
-## What works (v0.1)
+## What works (v0.2)
 
 - **Hands-free:** say "Claude, …" and the glasses' on-device speech recognition hears it.
   Saying just "Claude" gets a "Yeah?" and the next thing you say is the question.
@@ -14,7 +14,13 @@ Not affiliated with Meta or Anthropic. Personal use only.
   you can see.
 - **Web search:** run server-side by Anthropic.
 - **Follow-ups:** for about 12 seconds after an answer you can keep talking without the wake word.
-- Answers are spoken through the glasses speakers (iOS text to speech).
+- Answers are spoken through the glasses speakers (iOS text to speech). Pick any installed
+  voice, including Premium/Enhanced voices and your own Personal Voice, in Settings > Voice.
+- **Home Assistant:** add your HA URL and a long-lived token in Settings and Claude can check
+  and control your house. It asks out loud before unlocking, opening a garage door or gate, or
+  disarming an alarm (enforced in code, not just the prompt).
+- Saying "Hey Meta" hands the mic to Meta AI; the app restarts its own listening afterwards,
+  and a watchdog restarts it after 60 seconds without any words.
 - Typed questions, a "What am I looking at?" button, an in-app log with Copy, and a simulated
   glasses mode for testing without hardware.
 

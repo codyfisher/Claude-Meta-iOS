@@ -21,7 +21,8 @@ final class Speaker: NSObject, AVSpeechSynthesizerDelegate {
     stop()
     activateAudio()
     let utterance = AVSpeechUtterance(string: text)
-    utterance.voice = Self.voice
+    let voice = Self.selectedVoice()
+    utterance.voice = voice
     utterance.rate = Float(Settings.shared.speechRate)
     current = utterance
     isSpeaking = true
@@ -56,14 +57,51 @@ final class Speaker: NSObject, AVSpeechSynthesizerDelegate {
     }
   }
 
-  /// Best installed US English voice. Premium/enhanced voices sound far better; download
-  /// them in iOS Settings > Accessibility > Spoken Content > Voices.
-  private static let voice: AVSpeechSynthesisVoice? = {
+  /// The voice chosen in Settings, or the best installed US English voice. Premium and
+  /// Enhanced voices sound far better; download them in iOS Settings > Accessibility >
+  /// Spoken Content > Voices.
+  static func selectedVoice() -> AVSpeechSynthesisVoice? {
+    let id = Settings.shared.voiceID
+    if !id.isEmpty, let voice = AVSpeechSynthesisVoice(identifier: id) { return voice }
     let english = AVSpeechSynthesisVoice.speechVoices().filter { $0.language == "en-US" }
     return english.first { $0.quality == .premium }
       ?? english.first { $0.quality == .enhanced }
       ?? AVSpeechSynthesisVoice(language: "en-US")
-  }()
+  }
+
+  /// English voices installed on this phone, best first. Personal Voice shows up here only
+  /// after the user allows it.
+  static func englishVoices() -> [AVSpeechSynthesisVoice] {
+    AVSpeechSynthesisVoice.speechVoices()
+      .filter { $0.language.hasPrefix("en") }
+      .sorted { rank($0) == rank($1) ? $0.name < $1.name : rank($0) < rank($1) }
+  }
+
+  private static func rank(_ voice: AVSpeechSynthesisVoice) -> Int {
+    if voice.voiceTraits.contains(.isPersonalVoice) { return 0 }
+    if voice.voiceTraits.contains(.isNoveltyVoice) { return 5 }
+    switch voice.quality {
+    case .premium: return 1
+    case .enhanced: return 2
+    default: return voice.language == "en-US" ? 3 : 4
+    }
+  }
+
+  static func requestPersonalVoice() async -> String {
+    await withCheckedContinuation { continuation in
+      AVSpeechSynthesizer.requestPersonalVoiceAuthorization { status in
+        let text: String
+        switch status {
+        case .authorized: text = "Allowed"
+        case .denied: text = "Denied"
+        case .unsupported: text = "Not supported on this iPhone"
+        case .notDetermined: text = "Not decided"
+        @unknown default: text = "Unknown"
+        }
+        continuation.resume(returning: text)
+      }
+    }
+  }
 
   nonisolated func speechSynthesizer(
     _ synthesizer: AVSpeechSynthesizer, didFinish utterance: AVSpeechUtterance

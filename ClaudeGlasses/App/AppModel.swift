@@ -94,6 +94,15 @@ final class AppModel: ObservableObject {
     }
     Log.shared.info("heard: \(trimmed)")
 
+    // "Hey Meta" hands the mic to Meta AI, and our recognizer comes back deaf afterwards.
+    // Let Meta finish, then restart ours (twice, since some Meta actions run long).
+    if Self.isMetaCommand(trimmed) {
+      Log.shared.info("Meta AI command heard; will restart listening after it finishes")
+      glasses.refreshSpeech(reason: "after Hey Meta", after: 8)
+      glasses.refreshSpeech(reason: "after Hey Meta (second pass)", after: 25, ifQuietFor: 12)
+      return
+    }
+
     let now = Date()
     if now < awaitingQuestionUntil || now < followUpUntil {
       if let match = WakeWord.match(trimmed) {
@@ -113,6 +122,15 @@ final class AppModel: ObservableObject {
     } else {
       ask(match.remainder)
     }
+  }
+
+  static func isMetaCommand(_ text: String) -> Bool {
+    let words = text.lowercased()
+      .components(separatedBy: CharacterSet.letters.inverted)
+      .filter { !$0.isEmpty }
+    guard let first = words.first else { return false }
+    if first == "meta" { return true }
+    return ["hey", "hi", "ok", "okay"].contains(first) && words.dropFirst().first == "meta"
   }
 
   /// Ask from the phone (typed), bypassing the wake word.
@@ -136,6 +154,7 @@ final class AppModel: ObservableObject {
         answer = .init(text: error.localizedDescription, endsConversation: true)
       }
       if !exchanges.isEmpty { exchanges[0].answer = answer.text }
+      Log.shared.info("answer: \(answer.text.prefix(160))\(answer.endsConversation ? " [end]" : "")")
       phase = .speaking
       status = ""
       await speaker.speak(answer.text)
