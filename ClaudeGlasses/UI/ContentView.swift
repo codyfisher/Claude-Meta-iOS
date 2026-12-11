@@ -92,11 +92,27 @@ struct ContentView: View {
       if !glasses.isRegistered {
         Button("Connect glasses") { Task { await glasses.register() } }
       }
-      Toggle(
-        "Hands-free (say \"Claude…\")",
-        isOn: Binding(get: { settings.handsFree }, set: { model.setHandsFree($0) })
-      )
-      .disabled(!glasses.isRegistered)
+      if settings.listenMode == "onDemand" {
+        row("Voice launch", glasses.voiceLaunchState)
+        Text("Say \"Hey Meta, open Claude Glasses\" to talk to Claude. Meta AI keeps working normally.")
+          .font(.footnote)
+          .foregroundStyle(.secondary)
+      } else {
+        Toggle(
+          "Hands-free (say \"Claude…\")",
+          isOn: Binding(get: { settings.handsFree }, set: { model.setHandsFree($0) })
+        )
+        .disabled(!glasses.isRegistered)
+        if settings.handsFree {
+          if glasses.isYielding {
+            Button("Resume listening now") { model.resumeFromPause() }
+          } else {
+            Button("Pause so \"Hey Meta\" works") { model.pauseForMeta() }
+          }
+        }
+      }
+      Button("Listen for a question") { model.listenForQuestion() }
+        .disabled(!glasses.isRegistered)
     }
   }
 

@@ -18,6 +18,14 @@ final class Settings: ObservableObject {
   @Published var speechRate: Double { didSet { defaults.set(speechRate, forKey: "speechRate") } }
   /// AVSpeechSynthesisVoice identifier; empty means "best installed US English voice".
   @Published var voiceID: String { didSet { defaults.set(voiceID, forKey: "voiceID") } }
+  /// "always": our recognizer listens for "Claude" all the time (it holds the glasses mic,
+  /// so "Hey Meta" only works after we step aside). "onDemand": Meta AI keeps the mic and
+  /// "Hey Meta, open Claude Glasses" hands it to us for one conversation.
+  @Published var listenMode: String { didSet { defaults.set(listenMode, forKey: "listenMode") } }
+  /// How long "always" mode steps aside after hearing "Hey Meta".
+  @Published var metaPauseSeconds: Double {
+    didSet { defaults.set(metaPauseSeconds, forKey: "metaPauseSeconds") }
+  }
   @Published var haURL: String { didSet { defaults.set(haURL, forKey: "haURL") } }
   @Published private(set) var hasHAToken: Bool
   /// Read once at launch: MockDeviceKit has to be switched on before anything talks to
@@ -36,6 +44,9 @@ final class Settings: ObservableObject {
     _speechRate = Published(initialValue: defaults.object(forKey: "speechRate") as? Double ?? 0.52)
     _useMockGlasses = Published(initialValue: defaults.bool(forKey: "useMockGlasses"))
     _voiceID = Published(initialValue: defaults.string(forKey: "voiceID") ?? "")
+    _listenMode = Published(initialValue: defaults.string(forKey: "listenMode") ?? "always")
+    _metaPauseSeconds = Published(
+      initialValue: defaults.object(forKey: "metaPauseSeconds") as? Double ?? 45)
     _haURL = Published(initialValue: defaults.string(forKey: "haURL") ?? "")
     _hasHAToken = Published(initialValue: !(Keychain.read("ha_token") ?? "").isEmpty)
     _hasAPIKey = Published(initialValue: !(Keychain.read("anthropic_api_key") ?? "").isEmpty)

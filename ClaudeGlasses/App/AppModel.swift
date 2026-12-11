@@ -34,6 +34,10 @@ final class AppModel: ObservableObject {
   private var busy = false
   private let followUpWindow: TimeInterval = 12
   private let echoGuard: TimeInterval = 0.8
+  private var releaseTask: Task<Void, Never>?
+
+  /// Meta AI keeps the microphone; "Hey Meta, open Claude Glasses" lends it to us.
+  var onDemand: Bool { Settings.shared.listenMode == "onDemand" }
 
   init() {
     brain.look = { [weak self] in
@@ -44,6 +48,7 @@ final class AppModel: ObservableObject {
     glasses.onTranscript = { [weak self] text, isFinal in
       self?.heard(text, isFinal: isFinal)
     }
+    glasses.onVoiceLaunch = { [weak self] in self?.listenForQuestion(fromMeta: true) }
     glasses.start()
   }
 
@@ -64,9 +69,65 @@ final class AppModel: ObservableObject {
     }
   }
 
+  func setListenMode(_ mode: String) {
+    Settings.shared.listenMode = mode
+    Log.shared.info("listening mode -> \(mode)")
+    releaseTask?.cancel()
+    if onDemand {
+      glasses.stopListening()
+      phase = .idle
+    } else if Settings.shared.handsFree {
+      setHandsFree(true)
+    }
+  }
+
+  /// Starts listening for one question with no wake word. Used by "Hey Meta, open Claude
+  /// Glasses" and the phone's Listen button.
+  func listenForQuestion(fromMeta: Bool = false) {
+    guard !busy else { return }
+    releaseTask?.cancel()
+    Log.shared.info(fromMeta ? "Meta AI handed over: listening for a question" : "listening for a question")
+    Task {
+      if glasses.isYielding { glasses.resumeAfterYield() }
+      if !["started", "starting"].contains(glasses.speechState) {
+        await glasses.startListening()
+      }
+      phase = .awaitingQuestion
+      await speaker.speak("Go ahead.")
+      awaitingQuestionUntil = Date().addingTimeInterval(15)
+      scheduleRelease(at: awaitingQuestionUntil)
+    }
+  }
+
+  /// In on-demand mode, gives the microphone back to Meta AI once the conversation is over.
+  private func scheduleRelease(at date: Date) {
+    guard onDemand else { return }
+    releaseTask?.cancel()
+    releaseTask = Task { [weak self] in
+      let wait = max(0, date.timeIntervalSinceNow) + 0.5
+      try? await Task.sleep(nanoseconds: UInt64(wait * 1_000_000_000))
+      guard let self, !Task.isCancelled, self.onDemand, !self.busy else { return }
+      let now = Date()
+      guard now >= self.awaitingQuestionUntil, now >= self.followUpUntil else { return }
+      Log.shared.info("conversation over; microphone back to Meta AI")
+      self.glasses.stopListening()
+      self.phase = .idle
+    }
+  }
+
+  func pauseForMeta() {
+    glasses.yieldMicrophone(for: Settings.shared.metaPauseSeconds)
+    status = "Paused so Meta AI can listen"
+  }
+
+  func resumeFromPause() {
+    glasses.resumeAfterYield()
+    status = ""
+  }
+
   /// Called once the app is registered with Meta AI, and when it comes to the foreground.
   func resumeIfNeeded() {
-    guard Settings.shared.handsFree, glasses.isRegistered,
+    guard !onDemand, Settings.shared.handsFree, glasses.isRegistered,
       ["off", "error", "stopped"].contains(glasses.speechState)
     else { return }
     Task {
@@ -94,12 +155,16 @@ final class AppModel: ObservableObject {
     }
     Log.shared.info("heard: \(trimmed)")
 
-    // "Hey Meta" hands the mic to Meta AI, and our recognizer comes back deaf afterwards.
-    // Let Meta finish, then restart ours (twice, since some Meta actions run long).
+    // While we listen we hold the glasses mic, so Meta AI can't hear "Hey Meta". Step aside;
+    // the wearer says "Hey Meta" again and Meta AI answers. We take the mic back afterwards.
     if Self.isMetaCommand(trimmed) {
-      Log.shared.info("Meta AI command heard; will restart listening after it finishes")
-      glasses.refreshSpeech(reason: "after Hey Meta", after: 8)
-      glasses.refreshSpeech(reason: "after Hey Meta (second pass)", after: 25, ifQuietFor: 12)
+      Log.shared.info("\"Hey Meta\" heard; stepping aside for Meta AI")
+      if onDemand {
+        glasses.stopListening()
+        phase = .idle
+      } else {
+        pauseForMeta()
+      }
       return
     }
 
@@ -138,6 +203,7 @@ final class AppModel: ObservableObject {
     let question = question.trimmingCharacters(in: .whitespacesAndNewlines)
     guard !question.isEmpty, !busy else { return }
     busy = true
+    releaseTask?.cancel()
     awaitingQuestionUntil = .distantPast
     followUpUntil = .distantPast
     phase = .thinking
@@ -163,7 +229,13 @@ final class AppModel: ObservableObject {
       } else {
         followUpUntil = Date().addingTimeInterval(followUpWindow)
       }
-      phase = Settings.shared.handsFree ? .waiting : .idle
+      if onDemand {
+        phase = answer.endsConversation ? .idle : .awaitingQuestion
+        busy = false
+        scheduleRelease(at: followUpUntil)
+      } else {
+        phase = Settings.shared.handsFree ? .waiting : .idle
+      }
     }
   }
 

@@ -44,6 +44,16 @@ final class GlassesService: ObservableObject {
 
   /// Called for every transcription the glasses produce: (text, isFinal).
   var onTranscript: ((String, Bool) -> Void)?
+  /// Called when the wearer says "Hey Meta, open <app name>" and Meta AI hands over.
+  var onVoiceLaunch: (() -> Void)?
+  /// True while the app has stepped aside so Meta AI can use the microphone.
+  @Published private(set) var isYielding = false
+  @Published private(set) var voiceLaunchState = "off"
+
+  private var yieldTask: Task<Void, Never>?
+  private var voiceStream: VoiceInvocationsStream?
+  private var voiceTokens = ListenerTokenBag()
+  private var voiceDevice: DeviceIdentifier?
 
   private var session: DeviceSession?
   private var speech: Speech?
@@ -93,6 +103,7 @@ final class GlassesService: ObservableObject {
       Log.shared.info("glasses: registration -> \(registration)")
     }
     isRegistered = registered
+    if registered { startVoiceLaunch() }
   }
 
   func register() async {
@@ -349,7 +360,8 @@ final class GlassesService: ObservableObject {
     let connected = state.linkState == .connected
     if connected, !linkConnected {
       linkConnected = true
-      if wantSpeech, speech?.state != .started {
+      startVoiceLaunch()
+      if wantSpeech, !isYielding, speech?.state != .started {
         scheduleSpeechRecovery(reason: "glasses link connected", firstDelay: 2)
       }
     } else if !connected {
@@ -379,6 +391,9 @@ final class GlassesService: ObservableObject {
 
   func stopListening() {
     wantSpeech = false
+    yieldTask?.cancel()
+    yieldTask = nil
+    isYielding = false
     watchdog?.cancel()
     watchdog = nil
     recovery?.cancel()
@@ -435,6 +450,100 @@ final class GlassesService: ObservableObject {
     onTranscript?(text, result.isFinal)
   }
 
+  // MARK: Sharing the microphone with Meta AI
+
+  /// While our recognizer runs it holds the glasses microphone, so Meta AI never hears
+  /// "Hey Meta". This stops our recognizer for `seconds` so the wearer can say it again and
+  /// have Meta AI answer, then starts it again.
+  func yieldMicrophone(for seconds: Double) {
+    guard wantSpeech else { return }
+    yieldTask?.cancel()
+    recovery?.cancel()
+    recovery = nil
+    isYielding = true
+    clearSpeech()
+    speechState = "paused for Meta"
+    Log.shared.info("glasses: microphone handed to Meta AI for \(Int(seconds))s")
+    yieldTask = Task { [weak self] in
+      try? await Task.sleep(nanoseconds: UInt64(seconds * 1_000_000_000))
+      guard let self, !Task.isCancelled, self.isYielding else { return }
+      self.isYielding = false
+      self.yieldTask = nil
+      guard self.wantSpeech else { return }
+      Log.shared.info("glasses: taking the microphone back")
+      self.lastWordsAt = Date()
+      self.scheduleSpeechRecovery(reason: "after Meta AI", firstDelay: 0.2)
+    }
+  }
+
+  /// Ends a yield early (e.g. the wearer tapped Resume).
+  func resumeAfterYield() {
+    guard isYielding else { return }
+    yieldTask?.cancel()
+    yieldTask = nil
+    isYielding = false
+    if wantSpeech { scheduleSpeechRecovery(reason: "resumed", firstDelay: 0.2) }
+  }
+
+  /// Listens for "Hey Meta, open <app>" (the spoken name is set in Wearables Developer
+  /// Center). This channel doesn't use the microphone, so Meta AI keeps working normally.
+  func startVoiceLaunch() {
+    guard isRegistered, let device = preferredDevice() else {
+      voiceLaunchState = isRegistered ? "waiting for glasses" : "not connected"
+      return
+    }
+    if voiceStream != nil, voiceDevice == device { return }
+    stopVoiceLaunch()
+    do {
+      let stream = try VoiceInvocationsStream(wearables: Wearables.shared)
+      stream.invocationsPublisher.listen { [weak self] invocation in
+        Task { @MainActor in await self?.answer(invocation) }
+      }.store(in: voiceTokens)
+      stream.errorPublisher.listen { [weak self] error in
+        Task { @MainActor in self?.voiceLaunchFailed(error) }
+      }.store(in: voiceTokens)
+      try stream.start(deviceIdentifier: device)
+      voiceStream = stream
+      voiceDevice = device
+      voiceLaunchState = "ready"
+      Log.shared.info("glasses: voice launch ready on \(device)")
+    } catch {
+      voiceLaunchState = "error"
+      Log.shared.error("glasses: voice launch would not start: \(error.localizedDescription)")
+    }
+  }
+
+  func stopVoiceLaunch() {
+    voiceStream?.stop()
+    voiceStream = nil
+    voiceDevice = nil
+    voiceLaunchState = "off"
+    let tokens = voiceTokens
+    voiceTokens = ListenerTokenBag()
+    Task { await tokens.cancelAll() }
+  }
+
+  private func answer(_ invocation: any VoiceInvocation) async {
+    guard let launch = invocation as? LaunchApp else {
+      Log.shared.info("glasses: unsupported voice action \(String(describing: type(of: invocation)))")
+      return
+    }
+    // Meta AI waits for this reply and reports the app as not responding without it.
+    let sent = await launch.responseHandle.sendSuccess(actionOutput: nil)
+    Log.shared.info("glasses: \"Hey Meta, open\" received (reply sent: \(sent))")
+    onVoiceLaunch?()
+  }
+
+  private func voiceLaunchFailed(_ error: VoiceInvocationError) {
+    Log.shared.error("glasses: voice launch channel: \(error.description)")
+    stopVoiceLaunch()
+    voiceLaunchState = "reconnecting"
+    Task { [weak self] in
+      try? await Task.sleep(nanoseconds: 5_000_000_000)
+      self?.startVoiceLaunch()
+    }
+  }
+
   /// Restarts the recognizer after `delay` seconds: detach, attach, start. Used after
   /// "Hey Meta" (Meta AI takes the mic and ours comes back deaf) and by the watchdog.
   /// `ifQuietFor` skips the restart if words were heard more recently than that, so a
@@ -442,7 +551,8 @@ final class GlassesService: ObservableObject {
   func refreshSpeech(reason: String, after delay: Double = 0, ifQuietFor quiet: TimeInterval = 0) {
     Task { [weak self] in
       if delay > 0 { try? await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000)) }
-      guard let self, self.wantSpeech, self.recovery == nil, self.session != nil else { return }
+      guard let self, self.wantSpeech, !self.isYielding, self.recovery == nil, self.session != nil
+      else { return }
       guard Date().timeIntervalSince(self.lastWordsAt) >= quiet else { return }
       self.lastRefreshAt = Date()
       self.lastWordsAt = Date()
@@ -458,7 +568,8 @@ final class GlassesService: ObservableObject {
       while !Task.isCancelled {
         try? await Task.sleep(nanoseconds: 15_000_000_000)
         guard let self else { return }
-        guard self.wantSpeech, self.speech?.state == .started, self.linkConnected else { continue }
+        guard self.wantSpeech, !self.isYielding, self.speech?.state == .started, self.linkConnected
+        else { continue }
         let now = Date()
         if now.timeIntervalSince(self.lastWordsAt) > self.deafAfter,
           now.timeIntervalSince(self.lastRefreshAt) > self.deafAfter
@@ -497,13 +608,13 @@ final class GlassesService: ObservableObject {
   /// the Bluetooth link, detach, and attach again with backoff. If the link is down, stop
   /// trying; the link-connected event starts recovery again.
   private func scheduleSpeechRecovery(reason: String, firstDelay: Double = 2) {
-    guard wantSpeech, recovery == nil else { return }
+    guard wantSpeech, !isYielding, recovery == nil else { return }
     Log.shared.info("glasses: speech recovery scheduled (\(reason))")
     recovery = Task { [weak self] in
       var delay = firstDelay
       for attempt in 1...6 {
         try? await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000))
-        guard let self, self.wantSpeech, !Task.isCancelled else { return }
+        guard let self, self.wantSpeech, !self.isYielding, !Task.isCancelled else { return }
         if self.speech?.state == .started {
           Log.shared.info("glasses: speech is running, recovery done")
           break
