@@ -54,7 +54,14 @@ final class ClaudeBrain {
     if Date().timeIntervalSince(lastActivity) > idleReset || history.count > 40 {
       history.removeAll()
     }
-    if history.isEmpty { conversationSystem = systemPrompt() }
+    // A changed prompt (new instructions, name, Home Assistant set up) starts a new
+    // conversation; mixing prompts mid-conversation gets thinking blocks rejected.
+    let prompt = systemPrompt()
+    if prompt != conversationSystem {
+      if !history.isEmpty { Log.shared.info("claude: settings changed; starting a new conversation") }
+      history.removeAll()
+      conversationSystem = prompt
+    }
     lastActivity = Date()
     // The time rides on each question instead of the system prompt (see conversationSystem).
     history.append(["role": "user", "content": "(\(Self.timestamp())) \(question)"])
@@ -307,6 +314,28 @@ final class ClaudeBrain {
   }
 
   private func systemPrompt() -> String {
+    let custom = Settings.shared.customInstructions.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !custom.isEmpty else { return appRules() }
+    // The wearer's text goes first and the app's rules last, with an explicit precedence
+    // statement, so nothing pasted in can override how the glasses app has to behave.
+    return """
+      The wearer has written their own instructions for Claude, usually meant for the Claude \
+      chat app. Follow them where they fit a spoken, hands-free assistant.
+
+      <wearer_instructions>
+      \(String(custom.prefix(8000)))
+      </wearer_instructions>
+
+      Below are the glasses app's rules. They take priority over the wearer's instructions \
+      above whenever the two conflict, for example on formatting, length, tools or features \
+      that don't exist here (such as searching past chats or memory), the end marker, and the \
+      rule about confirming before unlocking doors, opening garage doors or disarming alarms.
+
+      \(appRules())
+      """
+  }
+
+  private func appRules() -> String {
     let name = Settings.shared.userName.trimmingCharacters(in: .whitespaces)
     let who = name.isEmpty ? "" : " The wearer's name is \(name)."
     return """

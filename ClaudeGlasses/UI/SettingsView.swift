@@ -77,6 +77,22 @@ struct SettingsView: View {
           )
         }
 
+        Section {
+          TextEditor(text: $settings.customInstructions)
+            .frame(minHeight: 160)
+            .font(.callout)
+            .autocorrectionDisabled()
+          if !settings.customInstructions.isEmpty {
+            Button("Clear instructions", role: .destructive) { settings.customInstructions = "" }
+          }
+        } header: {
+          Text("Your instructions")
+        } footer: {
+          Text(
+            "Paste the instructions you use on claude.ai. Claude follows them on the glasses, but the app's own rules win where they clash (spoken plain text, short answers, Home Assistant safety). Changes start a new conversation."
+          )
+        }
+
         Section("Voice") {
           NavigationLink {
             VoicePickerView()

@@ -30,6 +30,10 @@ final class Settings: ObservableObject {
   @Published var metaPauseSeconds: Double {
     didSet { defaults.set(metaPauseSeconds, forKey: "metaPauseSeconds") }
   }
+  /// The wearer's own instructions (e.g. copied from claude.ai). The app's rules win on conflict.
+  @Published var customInstructions: String {
+    didSet { defaults.set(customInstructions, forKey: "customInstructions") }
+  }
   @Published var haURL: String { didSet { defaults.set(haURL, forKey: "haURL") } }
   @Published private(set) var hasHAToken: Bool
   /// Read once at launch: MockDeviceKit has to be switched on before anything talks to
@@ -53,6 +57,7 @@ final class Settings: ObservableObject {
     _tapToTalk = Published(initialValue: defaults.object(forKey: "tapToTalk") as? Bool ?? true)
     _metaPauseSeconds = Published(
       initialValue: defaults.object(forKey: "metaPauseSeconds") as? Double ?? 45)
+    _customInstructions = Published(initialValue: defaults.string(forKey: "customInstructions") ?? "")
     _haURL = Published(initialValue: defaults.string(forKey: "haURL") ?? "")
     _hasHAToken = Published(initialValue: !(Keychain.read("ha_token") ?? "").isEmpty)
     _hasAPIKey = Published(initialValue: !(Keychain.read("anthropic_api_key") ?? "").isEmpty)

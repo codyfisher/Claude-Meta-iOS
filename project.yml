@@ -29,8 +29,8 @@ targets:
         SWIFT_VERSION: "5.0"
         SWIFT_STRICT_CONCURRENCY: minimal
         TARGETED_DEVICE_FAMILY: "1"
-        MARKETING_VERSION: "0.4.3"
-        CURRENT_PROJECT_VERSION: "13"
+        MARKETING_VERSION: "0.5.0"
+        CURRENT_PROJECT_VERSION: "14"
         ENABLE_PREVIEWS: NO
         # "0" = Developer Mode. For a release-channel build (needed for "Hey Meta, open ..."),
         # CI fills these from the repo's META_APP_ID variable and CLIENT_TOKEN secret.
