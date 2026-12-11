@@ -261,6 +261,9 @@ final class ClaudeBrain {
       "system": conversationSystem ?? systemPrompt(),
       "messages": history,
       "tools": tools,
+      // Automatic prompt caching: the system prompt, tools and earlier turns are read from
+      // cache on follow-ups at a fraction of the input price.
+      "cache_control": ["type": "ephemeral"],
     ]
     if !settings.effort.isEmpty {
       body["output_config"] = ["effort": settings.effort]
