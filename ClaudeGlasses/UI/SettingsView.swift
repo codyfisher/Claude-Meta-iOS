@@ -43,12 +43,15 @@ struct SettingsView: View {
         }
 
         Section {
+          Toggle(
+            "Temple tap talks to Claude",
+            isOn: Binding(get: { settings.tapToTalk }, set: { model.setTapToTalk($0) }))
           Picker(
             "Mode",
             selection: Binding(get: { settings.listenMode }, set: { model.setListenMode($0) })
           ) {
             Text("Always").tag("always")
-            Text("On request").tag("onDemand")
+            Text("Tap / on request").tag("onDemand")
           }
           .pickerStyle(.segmented)
           if settings.listenMode == "onDemand" {
@@ -70,7 +73,7 @@ struct SettingsView: View {
           Text(
             settings.listenMode == "always"
               ? "Always: say \"Claude, …\" any time. This holds the glasses microphone, so when the app hears \"Hey Meta\" it steps aside for the time above. Say \"Hey Meta\" again and Meta AI answers."
-              : "On request: Meta AI keeps the microphone. Say \"Hey Meta, open the \(settings.spokenName) app\" (the name set in Wearables Developer Center; needs a release-channel build, see README), ask your question, and the microphone goes back to Meta AI when you're done."
+              : "Tap / on request: Meta AI keeps the microphone and \"Hey Meta\" works normally. Tap the temple to ask Claude; the mic goes back to Meta AI when you're done. Or say \"Hey Meta, open the \(settings.spokenName) app\" (the name set in Wearables Developer Center; needs a release-channel build, see README), ask your question, and the microphone goes back to Meta AI when you're done."
           )
         }
 

@@ -1,6 +1,7 @@
 import Foundation
 import MWDATCamera
 import MWDATCore
+import MWDATInputs
 import MWDATSpeech
 import UIKit
 
@@ -44,6 +45,15 @@ final class GlassesService: ObservableObject {
 
   /// Called for every transcription the glasses produce: (text, isFinal).
   var onTranscript: ((String, Bool) -> Void)?
+  /// Called when the wearer taps the temple touchpad (Inputs capability).
+  var onTap: (() -> Void)?
+  @Published private(set) var inputsState = "off"
+  private var wantInputs = false
+  private var inputs: Inputs?
+  private var inputsTask: Task<Void, Never>?
+  private var inputsTokens = ListenerTokenBag()
+  private var inputsRetry: Task<Void, Never>?
+
   /// Called when the wearer says "Hey Meta, open <app name>" and Meta AI hands over.
   var onVoiceLaunch: (() -> Void)?
   /// True while the app has stepped aside so Meta AI can use the microphone.
@@ -281,10 +291,115 @@ final class GlassesService: ObservableObject {
     guard state == .stopped else { return }
     session = nil
     clearSpeech()
+    clearInputs()
     if wantSpeech {
       // Folded, taken off, or out of range. Recovery waits for the link to come back.
       scheduleSpeechRecovery(reason: "session stopped", firstDelay: 3)
     }
+    if wantInputs { scheduleInputs(after: 5, reason: "session stopped") }
+  }
+
+  // MARK: Inputs (temple touchpad)
+
+  /// Keeps a session open with the touchpad routed to us. This doesn't use the microphone,
+  /// so Meta AI keeps hearing "Hey Meta"; a tap is what hands the mic to Claude.
+  func enableTap(_ on: Bool) {
+    wantInputs = on
+    if on {
+      scheduleInputs(after: 0, reason: "enabled")
+    } else {
+      inputsRetry?.cancel()
+      inputsRetry = nil
+      clearInputs()
+      if let session { try? session.removeInputs() }
+      inputsState = "off"
+    }
+  }
+
+  private func scheduleInputs(after delay: Double, reason: String) {
+    guard wantInputs, inputsRetry == nil, inputs == nil else { return }
+    inputsRetry = Task { [weak self] in
+      var wait = delay
+      for attempt in 1...6 {
+        if wait > 0 { try? await Task.sleep(nanoseconds: UInt64(wait * 1_000_000_000)) }
+        guard let self, self.wantInputs, !Task.isCancelled else { return }
+        if self.inputs != nil { break }
+        if self.lastDeviceState != nil, !self.linkConnected {
+          Log.shared.info("glasses: touchpad waiting for the glasses link")
+          break
+        }
+        Log.shared.info("glasses: attaching touchpad (\(reason), attempt \(attempt))")
+        await self.attachInputs()
+        if self.inputs != nil { break }
+        wait = min(max(wait, 2) * 2, 30)
+      }
+      self?.inputsRetry = nil
+    }
+  }
+
+  private func attachInputs() async {
+    do {
+      let session = try await connect()
+      // Like speech, inputs attached in the first instant after a session starts can fail.
+      try? await Task.sleep(nanoseconds: 1_500_000_000)
+      guard inputs == nil else { return }
+      // Touchpad only: the capture button keeps taking photos and video as usual.
+      let config = InputsConfiguration(sources: [.captouch], consumeBack: false)
+      guard let newInputs = try session.addInputs(configuration: config) else {
+        inputsState = "unavailable"
+        Log.shared.error("glasses: these glasses report no touchpad input")
+        return
+      }
+      inputs = newInputs
+      newInputs.statePublisher.listen { [weak self] state in
+        Task { @MainActor in
+          self?.inputsState = state.description
+          Log.shared.info("glasses: touchpad -> \(state.description)")
+        }
+      }.store(in: inputsTokens)
+      newInputs.errorPublisher.listen { [weak self] error in
+        Task { @MainActor in self?.inputsFailed(error) }
+      }.store(in: inputsTokens)
+      inputsTask = Task { [weak self] in
+        for await event in newInputs.events {
+          self?.handle(event)
+        }
+      }
+    } catch {
+      inputsState = "error"
+      Log.shared.error("glasses: touchpad attach failed: \(error.localizedDescription)")
+    }
+  }
+
+  private func handle(_ event: InputEvent) {
+    switch event {
+    case .select:
+      Log.shared.info("glasses: temple tap")
+      onTap?()
+    default:
+      Log.shared.info("glasses: input \(String(describing: event))")
+    }
+  }
+
+  private func inputsFailed(_ error: InputsError) {
+    Log.shared.error("glasses: touchpad error: \(error.description)")
+    switch error {
+    case .permissionDenied, .capabilityUnavailable:
+      inputsState = "not allowed"
+    default:
+      clearInputs()
+      if let session { try? session.removeInputs() }
+      scheduleInputs(after: 3, reason: "error")
+    }
+  }
+
+  private func clearInputs() {
+    inputsTask?.cancel()
+    inputsTask = nil
+    inputs = nil
+    let tokens = inputsTokens
+    inputsTokens = ListenerTokenBag()
+    Task { await tokens.cancelAll() }
   }
 
   // MARK: Device state
@@ -361,6 +476,7 @@ final class GlassesService: ObservableObject {
     if connected, !linkConnected {
       linkConnected = true
       startVoiceLaunch()
+      if wantInputs, inputs == nil { scheduleInputs(after: 2, reason: "glasses link connected") }
       if wantSpeech, !isYielding, speech?.state != .started {
         scheduleSpeechRecovery(reason: "glasses link connected", firstDelay: 2)
       }

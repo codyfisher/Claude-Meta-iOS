@@ -83,6 +83,7 @@ struct ContentView: View {
       row("Meta AI", glasses.isRegistered ? "Connected" : glasses.registration)
       row("Glasses", glasses.deviceCount == 0 ? "None found" : glasses.deviceSummary)
       row("Session", glasses.sessionState)
+      if settings.tapToTalk { row("Touchpad", glasses.inputsState) }
       row("Speech", glasses.speechState + (glasses.lastTranscriptAt.map { " · heard \(Self.ago($0))" } ?? ""))
       row("Status", model.phase.rawValue + (model.status.isEmpty ? "" : " · \(model.status)"))
       if !model.lastHeard.isEmpty {
@@ -93,8 +94,7 @@ struct ContentView: View {
         Button("Connect glasses") { Task { await glasses.register() } }
       }
       if settings.listenMode == "onDemand" {
-        row("Voice launch", glasses.voiceLaunchState)
-        Text("Say \"Hey Meta, open the \(settings.spokenName) app\" to talk to Claude. Meta AI keeps working normally.")
+        Text("Tap the temple to ask Claude. Meta AI keeps the microphone the rest of the time.")
           .font(.footnote)
           .foregroundStyle(.secondary)
       } else {

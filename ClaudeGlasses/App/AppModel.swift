@@ -49,6 +49,7 @@ final class AppModel: ObservableObject {
       self?.heard(text, isFinal: isFinal)
     }
     glasses.onVoiceLaunch = { [weak self] in self?.listenForQuestion(fromMeta: true) }
+    glasses.onTap = { [weak self] in self?.tapped() }
     glasses.start()
   }
 
@@ -115,6 +116,21 @@ final class AppModel: ObservableObject {
     }
   }
 
+  /// Temple tap: interrupt Claude if it's talking, otherwise listen for a question.
+  private func tapped() {
+    if phase == .speaking {
+      speaker.stop()
+      return
+    }
+    if phase == .awaitingQuestion, Date() < awaitingQuestionUntil { return }
+    listenForQuestion()
+  }
+
+  func setTapToTalk(_ on: Bool) {
+    Settings.shared.tapToTalk = on
+    glasses.enableTap(on)
+  }
+
   func pauseForMeta() {
     glasses.yieldMicrophone(for: Settings.shared.metaPauseSeconds)
     status = "Paused so Meta AI can listen"
@@ -127,6 +143,9 @@ final class AppModel: ObservableObject {
 
   /// Called once the app is registered with Meta AI, and when it comes to the foreground.
   func resumeIfNeeded() {
+    if Settings.shared.tapToTalk, glasses.isRegistered, ["off", "error"].contains(glasses.inputsState) {
+      glasses.enableTap(true)
+    }
     guard !onDemand, Settings.shared.handsFree, glasses.isRegistered,
       ["off", "error", "stopped"].contains(glasses.speechState)
     else { return }

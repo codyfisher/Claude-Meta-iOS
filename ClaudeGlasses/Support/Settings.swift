@@ -24,6 +24,8 @@ final class Settings: ObservableObject {
   @Published var listenMode: String { didSet { defaults.set(listenMode, forKey: "listenMode") } }
   /// The name set for this app in Wearables Developer Center, used only in on-screen hints.
   @Published var spokenName: String { didSet { defaults.set(spokenName, forKey: "spokenName") } }
+  /// Temple tap starts a question (and stops Claude mid-answer).
+  @Published var tapToTalk: Bool { didSet { defaults.set(tapToTalk, forKey: "tapToTalk") } }
   /// How long "always" mode steps aside after hearing "Hey Meta".
   @Published var metaPauseSeconds: Double {
     didSet { defaults.set(metaPauseSeconds, forKey: "metaPauseSeconds") }
@@ -48,6 +50,7 @@ final class Settings: ObservableObject {
     _voiceID = Published(initialValue: defaults.string(forKey: "voiceID") ?? "")
     _listenMode = Published(initialValue: defaults.string(forKey: "listenMode") ?? "always")
     _spokenName = Published(initialValue: defaults.string(forKey: "spokenName") ?? "Claude")
+    _tapToTalk = Published(initialValue: defaults.object(forKey: "tapToTalk") as? Bool ?? true)
     _metaPauseSeconds = Published(
       initialValue: defaults.object(forKey: "metaPauseSeconds") as? Double ?? 45)
     _haURL = Published(initialValue: defaults.string(forKey: "haURL") ?? "")
