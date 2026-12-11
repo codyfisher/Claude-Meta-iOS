@@ -8,6 +8,7 @@ import UIKit
 enum GlassesError: LocalizedError {
   case notRegistered
   case noDevice
+  case coolingDown
   case noSession
   case permissionDenied(String)
   case cameraUnavailable
@@ -18,6 +19,7 @@ enum GlassesError: LocalizedError {
     switch self {
     case .notRegistered: "The app isn't connected to Meta AI yet. Tap Connect glasses."
     case .noDevice: "Meta AI doesn't list any glasses for this app yet."
+    case .coolingDown: "Waiting for the glasses to finish with Meta AI before reconnecting."
     case .noSession: "Couldn't reach the glasses. Make sure they're on, unfolded, and connected."
     case .permissionDenied(let what): "The \(what) permission was denied in Meta AI."
     case .cameraUnavailable: "The glasses camera isn't available right now."
@@ -58,6 +60,14 @@ final class GlassesService: ObservableObject {
   private var tapPending = false
   private var tapAt = Date.distantPast
   private var lastSignalAt = Date.distantPast
+  /// Set when the glasses end our session themselves (usually Meta AI taking over after a
+  /// long press). New sessions opened during that window get killed within a second, so
+  /// no new session is created before `noSessionBefore`.
+  private var endedByDevice = false
+  private var deviceEndCount = 0
+  private var lastDeviceEndAt = Date.distantPast
+  private var noSessionBefore = Date.distantPast
+  private var reconnectTask: Task<Void, Never>?
 
   /// Gesture test: log one line per glasses signal with the gap since the previous one.
   private func signal(_ what: String) {
@@ -243,6 +253,7 @@ final class GlassesService: ObservableObject {
       self.session = nil
     }
     guard isRegistered else { throw GlassesError.notRegistered }
+    guard Date() >= noSessionBefore else { throw GlassesError.coolingDown }
 
     await sessionTokens.cancelAll()
     sessionTokens = ListenerTokenBag()
@@ -258,8 +269,11 @@ final class GlassesService: ObservableObject {
     newSession.statePublisher.listen { [weak self] state in
       Task { @MainActor in self?.sessionChanged(state) }
     }.store(in: sessionTokens)
-    newSession.errorPublisher.listen { error in
+    newSession.errorPublisher.listen { [weak self] error in
       Log.shared.error("glasses: session error: \(error.description)")
+      if error.description.lowercased().contains("ended by device") {
+        Task { @MainActor in self?.endedByDevice = true }
+      }
     }.store(in: sessionTokens)
 
     Log.shared.info("glasses: starting session")
@@ -339,11 +353,38 @@ final class GlassesService: ObservableObject {
     session = nil
     clearSpeech()
     clearInputs()
-    if wantSpeech {
-      // Folded, taken off, or out of range. Recovery waits for the link to come back.
-      scheduleSpeechRecovery(reason: "session stopped", firstDelay: 3)
+    recovery?.cancel()
+    recovery = nil
+    inputsRetry?.cancel()
+    inputsRetry = nil
+
+    var wait: Double = 3
+    if endedByDevice {
+      endedByDevice = false
+      // Back off further each time the glasses end us again soon after a reconnect.
+      deviceEndCount = Date().timeIntervalSince(lastDeviceEndAt) < 60 ? deviceEndCount + 1 : 1
+      lastDeviceEndAt = Date()
+      wait = [10, 20, 40, 60][min(deviceEndCount - 1, 3)]
+      Log.shared.info("glasses: the glasses ended the session (Meta AI?); reconnecting in \(Int(wait))s")
     }
-    if wantInputs { scheduleInputs(after: 5, reason: "session stopped") }
+    noSessionBefore = Date().addingTimeInterval(wait)
+    scheduleReconnect(after: wait)
+  }
+
+  /// One reconnect for everything the app wants (speech and/or touchpad) instead of each
+  /// capability opening its own session.
+  private func scheduleReconnect(after wait: Double) {
+    reconnectTask?.cancel()
+    guard wantSpeech || wantInputs else { return }
+    reconnectTask = Task { [weak self] in
+      try? await Task.sleep(nanoseconds: UInt64((wait + 0.2) * 1_000_000_000))
+      guard let self, !Task.isCancelled else { return }
+      self.reconnectTask = nil
+      if self.wantInputs { self.scheduleInputs(after: 0, reason: "reconnect") }
+      if self.wantSpeech, !self.isYielding {
+        self.scheduleSpeechRecovery(reason: "reconnect", firstDelay: self.wantInputs ? 2 : 0)
+      }
+    }
   }
 
   // MARK: Inputs (temple touchpad)
@@ -371,6 +412,7 @@ final class GlassesService: ObservableObject {
         if wait > 0 { try? await Task.sleep(nanoseconds: UInt64(wait * 1_000_000_000)) }
         guard let self, self.wantInputs, !Task.isCancelled else { return }
         if self.inputs != nil { break }
+        if self.session == nil, Date() < self.noSessionBefore { break }  // reconnect task owns it
         if self.lastDeviceState != nil, !self.linkConnected {
           Log.shared.info("glasses: touchpad waiting for the glasses link")
           break
@@ -803,6 +845,7 @@ final class GlassesService: ObservableObject {
           Log.shared.info("glasses: speech is running, recovery done")
           break
         }
+        if self.session == nil, Date() < self.noSessionBefore { break }  // reconnect task owns it
         if self.lastDeviceState != nil, !self.linkConnected {
           Log.shared.info("glasses: waiting for the glasses link before retrying speech")
           break
