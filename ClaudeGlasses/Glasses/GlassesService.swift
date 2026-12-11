@@ -6,6 +6,7 @@ import UIKit
 
 enum GlassesError: LocalizedError {
   case notRegistered
+  case noDevice
   case noSession
   case permissionDenied(String)
   case cameraUnavailable
@@ -15,6 +16,7 @@ enum GlassesError: LocalizedError {
   var errorDescription: String? {
     switch self {
     case .notRegistered: "The app isn't connected to Meta AI yet. Tap Connect glasses."
+    case .noDevice: "Meta AI doesn't list any glasses for this app yet."
     case .noSession: "Couldn't reach the glasses. Make sure they're on, unfolded, and connected."
     case .permissionDenied(let what): "The \(what) permission was denied in Meta AI."
     case .cameraUnavailable: "The glasses camera isn't available right now."
@@ -199,8 +201,13 @@ final class GlassesService: ObservableObject {
 
     await sessionTokens.cancelAll()
     sessionTokens = ListenerTokenBag()
+    // Name the glasses instead of using AutoDeviceSelector: a fresh auto selector fills its
+    // device list asynchronously, so a session created right away fails with
+    // "No eligible device available" (noted in Meta's BirdSpotter sample).
+    guard let identifier = preferredDevice() else { throw GlassesError.noDevice }
+    Log.shared.info("glasses: creating session on \(identifier)")
     let newSession = try Wearables.shared.createSession(
-      deviceSelector: AutoDeviceSelector(wearables: Wearables.shared))
+      deviceSelector: SpecificDeviceSelector(device: identifier))
     session = newSession
     let states = newSession.stateStream()
     newSession.statePublisher.listen { [weak self] state in
@@ -218,6 +225,15 @@ final class GlassesService: ObservableObject {
       throw GlassesError.noSession
     }
     return newSession
+  }
+
+  /// The glasses to run the session on: the one we're watching, else a connected one,
+  /// else whatever Meta AI knows about.
+  private func preferredDevice() -> DeviceIdentifier? {
+    let ids = Wearables.shared.devices
+    if let watchedDevice, ids.contains(watchedDevice) { return watchedDevice }
+    let connected = ids.first { Wearables.shared.deviceForIdentifier($0)?.linkState == .connected }
+    return connected ?? ids.first
   }
 
   private func waitForStarted(_ states: AsyncStream<DeviceSessionState>, timeout: Double) async
@@ -341,6 +357,9 @@ final class GlassesService: ObservableObject {
     do {
       try await ensurePermission(.microphone)
       let session = try await connect()
+      // Give the glasses a moment after the session comes up; speech attached in the
+      // first instant can fail with "device disconnected".
+      if speech == nil { try? await Task.sleep(nanoseconds: 1_500_000_000) }
       try attachSpeech(to: session)
     } catch {
       speechState = "error"
