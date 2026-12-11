@@ -34,6 +34,8 @@ final class GlassesService: ObservableObject {
   @Published private(set) var sessionState = "none"
   @Published private(set) var speechState = "off"
   @Published private(set) var lastPhoto: UIImage?
+  /// Meta AI permission state per capability: "Granted", "Not granted", or "Unknown".
+  @Published private(set) var permissions: [Permission: String] = [:]
 
   /// Called for every transcription the glasses produce: (text, isFinal).
   var onTranscript: ((String, Bool) -> Void)?
@@ -102,9 +104,60 @@ final class GlassesService: ObservableObject {
       do {
         _ = try await Wearables.shared.handleUrl(url)
         Log.shared.info("glasses: handled Meta AI callback")
+        await refreshPermissions()
       } catch {
         Log.shared.error("glasses: callback failed: \(error.localizedDescription)")
       }
+    }
+  }
+
+  // MARK: Permissions
+
+  static func name(of permission: Permission) -> String {
+    switch permission {
+    case .camera: "Camera"
+    case .microphone: "Microphone"
+    @unknown default: String(describing: permission)
+    }
+  }
+
+  private static func label(_ status: PermissionStatus) -> String {
+    status == .granted ? "Granted" : "Not granted"
+  }
+
+  /// Reads the current camera and microphone permission state from Meta AI.
+  func refreshPermissions() async {
+    guard isRegistered else {
+      permissions = [:]
+      return
+    }
+    for permission in [Permission.microphone, .camera] {
+      do {
+        permissions[permission] = Self.label(
+          try await Wearables.shared.checkPermissionStatus(permission))
+      } catch {
+        permissions[permission] = "Unknown"
+        Log.shared.error(
+          "glasses: couldn't check \(Self.name(of: permission)) permission: \(error.localizedDescription)")
+      }
+    }
+  }
+
+  /// Asks Meta AI for a permission on demand (from Settings). Opens Meta AI.
+  func request(_ permission: Permission) async {
+    guard isRegistered else {
+      Log.shared.error("glasses: connect to Meta AI before requesting permissions")
+      return
+    }
+    let name = Self.name(of: permission)
+    do {
+      Log.shared.info("glasses: requesting \(name) permission from Settings (opens Meta AI)")
+      let status = try await Wearables.shared.requestPermission(permission)
+      permissions[permission] = Self.label(status)
+      Log.shared.info("glasses: \(name) permission -> \(Self.label(status))")
+    } catch {
+      permissions[permission] = "Unknown"
+      Log.shared.error("glasses: \(name) permission request failed: \(error.localizedDescription)")
     }
   }
 

@@ -1,3 +1,4 @@
+import MWDATCore
 import SwiftUI
 
 struct SettingsView: View {
@@ -48,6 +49,20 @@ struct SettingsView: View {
         }
 
         Section {
+          permissionRow(.microphone)
+          permissionRow(.camera)
+          Button("Refresh") { Task { await glasses.refreshPermissions() } }
+            .disabled(!glasses.isRegistered)
+        } header: {
+          Text("Glasses permissions")
+        } footer: {
+          Text(
+            glasses.isRegistered
+              ? "Request opens Meta AI to approve. Microphone is for hands-free listening, camera is for photos."
+              : "Connect glasses first, then request permissions here.")
+        }
+
+        Section {
           Button("Test glasses photo") { model.testPhoto() }
             .disabled(!glasses.isRegistered)
           if glasses.isRegistered {
@@ -73,11 +88,24 @@ struct SettingsView: View {
         }
       }
       .navigationTitle("Settings")
+      .task { await glasses.refreshPermissions() }
       .toolbar {
         ToolbarItem(placement: .confirmationAction) {
           Button("Done") { dismiss() }
         }
       }
+    }
+  }
+
+  private func permissionRow(_ permission: Permission) -> some View {
+    HStack {
+      Text(GlassesService.name(of: permission))
+      Spacer()
+      Text(glasses.permissions[permission] ?? "—")
+        .foregroundStyle(glasses.permissions[permission] == "Granted" ? Color.green : Color.secondary)
+      Button("Request") { Task { await glasses.request(permission) } }
+        .buttonStyle(.bordered)
+        .disabled(!glasses.isRegistered)
     }
   }
 }
