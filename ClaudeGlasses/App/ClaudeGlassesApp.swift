@@ -7,17 +7,7 @@ struct ClaudeGlassesApp: App {
   @Environment(\.scenePhase) private var scenePhase
 
   init() {
-    let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "?"
-    Log.shared.info("Claude Glasses \(version) starting")
-    do {
-      try Wearables.configure()
-    } catch {
-      Log.shared.error("Wearables.configure failed: \(error.localizedDescription)")
-    }
-    if Settings.shared.useMockGlasses {
-      SimulatedGlasses.enable()
-    }
-    _model = StateObject(wrappedValue: AppModel())
+    _model = StateObject(wrappedValue: AppModel.shared)
   }
 
   var body: some Scene {

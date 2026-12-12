@@ -1,3 +1,4 @@
+import MWDATCore
 import Foundation
 import SwiftUI
 
@@ -32,7 +33,37 @@ final class AppModel: ObservableObject {
   private let followUpWindow: TimeInterval = 12
   private let echoGuard: TimeInterval = 0.8
 
-  init() {
+  /// One model for the app and for Shortcuts actions, which can launch the app in the
+  /// background before any window exists.
+  static let shared: AppModel = {
+    let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "?"
+    Log.shared.info("Claude Glasses \(version) starting")
+    do {
+      try Wearables.configure()
+    } catch {
+      Log.shared.error("Wearables.configure failed: \(error.localizedDescription)")
+    }
+    if Settings.shared.useMockGlasses {
+      SimulatedGlasses.enable()
+    }
+    return AppModel()
+  }()
+
+  /// Shortcuts and the Action Button: Meta AI ↔ Claude.
+  func switchAssistant() -> String {
+    if glasses.isYielding {
+      takeBackFromMeta()
+      return "Claude has the glasses."
+    }
+    if !Settings.shared.handsFree {
+      setHandsFree(true)
+      return "Claude is listening."
+    }
+    handToMeta()
+    return "Meta AI has the glasses for \(Int(Settings.shared.metaPauseSeconds)) seconds."
+  }
+
+  private init() {
     brain.look = { [weak self] in
       guard let self else { throw GlassesError.noSession }
       return try await self.glasses.takePhoto()
