@@ -97,6 +97,12 @@ final class AppModel: ObservableObject {
 
   // MARK: Input
 
+  private var pendingFinals: [String] = []
+  private var batchTask: Task<Void, Never>?
+
+  /// The glasses' recognizer sometimes stalls and then delivers several finals at once
+  /// ("Hey Claude." and "Hey, Meta." in the same instant). Collect them briefly and act on
+  /// the batch, so the two assistants don't both react.
   private func heard(_ text: String, isFinal: Bool) {
     lastHeard = text
     guard isFinal else { return }
@@ -107,17 +113,38 @@ final class AppModel: ObservableObject {
     // keep anything else: people talk over "Yeah?".
     let speakingNow = speaker.isSpeaking || Date().timeIntervalSince(speaker.lastFinished) < echoGuard
     if speakingNow, Self.isEcho(trimmed, of: speaker.lastSpoken) { return }
+
+    pendingFinals.append(trimmed)
+    batchTask?.cancel()
+    batchTask = Task { [weak self] in
+      try? await Task.sleep(nanoseconds: 300_000_000)
+      guard !Task.isCancelled else { return }
+      self?.handleFinals()
+    }
+  }
+
+  private func handleFinals() {
+    let finals = pendingFinals
+    pendingFinals = []
+    guard !finals.isEmpty else { return }
+
+    // "Hey Meta" wins over anything heard with it, and over a busy Claude.
+    if finals.contains(where: Self.isMetaCommand) {
+      for text in finals { Log.shared.info("heard: \(text)") }
+      guard !glasses.isYielding else { return }
+      Log.shared.info("\"Hey Meta\" heard: handing the glasses to Meta AI")
+      handToMeta()
+      return
+    }
+    for text in finals { handleFinal(text) }
+  }
+
+  private func handleFinal(_ trimmed: String) {
     if busy {
       Log.shared.info("heard while busy: \(trimmed)")
       return
     }
     Log.shared.info("heard: \(trimmed)")
-
-    if Self.isMetaCommand(trimmed) {
-      Log.shared.info("\"Hey Meta\" heard: handing the glasses to Meta AI")
-      handToMeta()
-      return
-    }
 
     let now = Date()
     if now < awaitingQuestionUntil || now < followUpUntil {
@@ -133,7 +160,10 @@ final class AppModel: ObservableObject {
     if match.remainder.isEmpty {
       awaitingQuestionUntil = now.addingTimeInterval(8)
       phase = .awaitingQuestion
-      Task { await speaker.speak("Yeah?") }
+      Task {
+        guard !glasses.isYielding else { return }
+        await speaker.speak("Yeah?")
+      }
     } else {
       ask(match.remainder)
     }
@@ -170,7 +200,18 @@ final class AppModel: ObservableObject {
         answer = try await brain.ask(question)
       } catch {
         Log.shared.error("ask failed: \(error.localizedDescription)")
-        answer = .init(text: Self.spokenError(error), endsConversation: true)
+        // Don't say "couldn't reach Claude" when the lights already changed.
+        let text =
+          brain.changedHouse
+          ? "That went through, but I lost the connection before I could confirm it."
+          : Self.spokenError(error)
+        answer = .init(text: text, endsConversation: true)
+      }
+      if glasses.isYielding {
+        // "Hey Meta" while Claude was thinking: keep the answer on the phone, say nothing.
+        if !exchanges.isEmpty { exchanges[0].answer = answer.text }
+        Log.shared.info("answer held (Meta AI has the glasses): \(answer.text.prefix(120))")
+        return
       }
       if !exchanges.isEmpty { exchanges[0].answer = answer.text }
       Log.shared.info("answer: \(answer.text.prefix(160))\(answer.endsConversation ? " [end]" : "")")

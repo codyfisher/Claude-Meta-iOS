@@ -32,6 +32,8 @@ final class ClaudeBrain {
   var onStatus: ((String) -> Void)?
 
   private var history: [[String: Any]] = []
+  /// True once a Home Assistant action succeeded during the current question.
+  private(set) var changedHouse = false
   private var lastActivity = Date.distantPast
   private let maxSteps = 8
   private let idleReset: TimeInterval = 10 * 60
@@ -63,6 +65,7 @@ final class ClaudeBrain {
       conversationSystem = prompt
     }
     lastActivity = Date()
+    changedHouse = false
     // The time rides on each question instead of the system prompt (see conversationSystem).
     history.append(["role": "user", "content": "(\(Self.timestamp())) \(question)"])
     Log.shared.info("claude: asking (\(settings.model), effort \(settings.effort))")
@@ -207,8 +210,10 @@ final class ClaudeBrain {
       Log.shared.info("ha: calling \(domain).\(service) \(entity)")
       let data = input["data"] as? [String: Any] ?? [:]
       return await homeAssistant(id) {
-        try await HomeAssistant.callService(
+        let result = try await HomeAssistant.callService(
           domain: domain, service: service, entityID: entity, data: data)
+        self.changedHouse = true
+        return result
       }
     case "look":
       onStatus?("Looking…")
@@ -277,8 +282,18 @@ final class ClaudeBrain {
     request.setValue("application/json", forHTTPHeaderField: "content-type")
     request.httpBody = try JSONSerialization.data(withJSONObject: body)
 
-    let started = Date()
-    let (data, response) = try await URLSession.shared.data(for: request)
+    var started = Date()
+    var result: (Data, URLResponse)
+    do {
+      result = try await URLSession.shared.data(for: request)
+    } catch let error as URLError where error.code == .networkConnectionLost {
+      // iOS reuses a connection the network already dropped (switching Wi-Fi to cellular,
+      // or one that sat idle). A fresh attempt almost always works.
+      Log.shared.info("claude: connection dropped (\(Int(Date().timeIntervalSince(started)))s); retrying once")
+      started = Date()
+      result = try await URLSession.shared.data(for: request)
+    }
+    let (data, response) = result
     let status = (response as? HTTPURLResponse)?.statusCode ?? 0
     let json = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
     let ms = Int(Date().timeIntervalSince(started) * 1000)
