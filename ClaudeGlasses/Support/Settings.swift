@@ -58,7 +58,7 @@ final class Settings: ObservableObject {
     _voiceID = Published(initialValue: defaults.string(forKey: "voiceID") ?? "")
     _listenMode = Published(initialValue: defaults.string(forKey: "listenMode") ?? "always")
     _spokenName = Published(initialValue: defaults.string(forKey: "spokenName") ?? "Claude")
-    _tapToTalk = Published(initialValue: defaults.object(forKey: "tapToTalk") as? Bool ?? true)
+    _tapToTalk = Published(initialValue: defaults.object(forKey: "tapToTalk") as? Bool ?? false)
     _gestureTest = Published(initialValue: false)
     _claudeTrigger = Published(initialValue: defaults.string(forKey: "claudeTrigger") ?? "swipeBack")
     _metaPauseSeconds = Published(

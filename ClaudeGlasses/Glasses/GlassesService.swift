@@ -373,7 +373,7 @@ final class GlassesService: ObservableObject {
       // Back off further each time the glasses end us again soon after a reconnect.
       deviceEndCount = Date().timeIntervalSince(lastDeviceEndAt) < 60 ? deviceEndCount + 1 : 1
       lastDeviceEndAt = Date()
-      wait = [10, 20, 40, 60][min(deviceEndCount - 1, 3)]
+      wait = [15, 25, 40, 60][min(deviceEndCount - 1, 3)]
       Log.shared.info("glasses: the glasses ended the session (Meta AI?); reconnecting in \(Int(wait))s")
     }
     noSessionBefore = Date().addingTimeInterval(wait)
@@ -694,7 +694,8 @@ final class GlassesService: ObservableObject {
   /// "Hey Meta". This stops our recognizer for `seconds` so the wearer can say it again and
   /// have Meta AI answer, then starts it again.
   func yieldMicrophone(for seconds: Double) {
-    guard wantSpeech else { return }
+    // The glasses can deliver one "Hey Meta" as several finals at once; step aside once.
+    guard wantSpeech, !isYielding else { return }
     yieldTask?.cancel()
     recovery?.cancel()
     recovery = nil
