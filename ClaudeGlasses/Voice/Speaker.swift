@@ -51,6 +51,55 @@ final class Speaker: NSObject, AVSpeechSynthesizerDelegate {
     try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
   }
 
+  enum Chime {
+    /// Two falling notes: the glasses are Meta AI's now, say "Hey Meta" again.
+    case metaTurn
+    /// Two rising notes: Claude is listening again.
+    case claudeBack
+  }
+
+  private var chimePlayer: AVAudioPlayer?
+
+  /// Short tone through the glasses speakers, so you know who has the mic without looking.
+  func chime(_ chime: Chime) {
+    activateAudio()
+    let notes: [Double] = chime == .metaTurn ? [880, 587] : [587, 880]
+    guard let player = try? AVAudioPlayer(data: Self.toneWAV(notes)) else { return }
+    player.volume = 0.5
+    chimePlayer = player
+    player.play()
+    Task { [weak self] in
+      try? await Task.sleep(nanoseconds: 700_000_000)
+      guard let self, !self.isSpeaking else { return }
+      try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+    }
+  }
+
+  /// A 16-bit mono WAV of the given notes, each 0.14s with soft edges.
+  private static func toneWAV(_ frequencies: [Double]) -> Data {
+    let rate = 22_050.0
+    let noteSamples = Int(rate * 0.14)
+    var samples: [Int16] = []
+    for frequency in frequencies {
+      for i in 0..<noteSamples {
+        let t = Double(i) / rate
+        let edge = min(1, Double(i) / 300, Double(noteSamples - i) / 600)
+        samples.append(Int16(sin(2 * .pi * frequency * t) * edge * 0.6 * Double(Int16.max)))
+      }
+    }
+    var data = Data()
+    func append<T>(_ value: T) { withUnsafeBytes(of: value) { data.append(contentsOf: $0) } }
+    let byteCount = UInt32(samples.count * 2)
+    data.append(contentsOf: Array("RIFF".utf8)); append(UInt32(36 + byteCount).littleEndian)
+    data.append(contentsOf: Array("WAVEfmt ".utf8)); append(UInt32(16).littleEndian)
+    append(UInt16(1).littleEndian); append(UInt16(1).littleEndian)
+    append(UInt32(rate).littleEndian); append(UInt32(rate * 2).littleEndian)
+    append(UInt16(2).littleEndian); append(UInt16(16).littleEndian)
+    data.append(contentsOf: Array("data".utf8)); append(byteCount.littleEndian)
+    for sample in samples { append(sample.littleEndian) }
+    return data
+  }
+
   func stop() {
     if synthesizer.isSpeaking { synthesizer.stopSpeaking(at: .immediate) }
     finish(current)

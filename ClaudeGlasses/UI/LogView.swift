@@ -60,8 +60,8 @@ struct LogView: View {
     let header = """
       Claude Glasses \(version) (\(build))
       Exported \(Date().formatted(date: .abbreviated, time: .standard))
-      Model \(settings.model), effort \(settings.effort), mode \(settings.listenMode), \
-      tap \(settings.tapToTalk ? "on" : "off"), Home Assistant \(settings.homeAssistantConfigured ? "on" : "off")
+      Model \(settings.model), effort \(settings.effort), hands-free \(settings.handsFree ? "on" : "off"), \
+      Meta handoff \(Int(settings.metaPauseSeconds))s, Home Assistant \(settings.homeAssistantConfigured ? "on" : "off")
       iOS \(UIDevice.current.systemVersion)
 
       """
