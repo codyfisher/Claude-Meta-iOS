@@ -77,6 +77,10 @@ final class AppModel: ObservableObject {
       self.speaker.chime(.claudeBack)
       self.phase = Settings.shared.handsFree ? .listening : .idle
     }
+    glasses.onReadyAfterDon = { [weak self] in
+      // Same two rising notes as "Claude is back": you know Claude has the glasses.
+      self?.speaker.chime(.claudeBack)
+    }
     glasses.start()
   }
 

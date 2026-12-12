@@ -68,6 +68,9 @@ final class GlassesService: ObservableObject {
   var onTranscript: ((String, Bool) -> Void)?
   /// Called when the app takes the microphone back from Meta AI.
   var onYieldEnded: (() -> Void)?
+  /// Claude is listening again after the glasses were put on.
+  var onReadyAfterDon: (() -> Void)?
+  private var announceReady = false
 
   private var session: DeviceSession?
   private var speech: Speech?
@@ -334,6 +337,10 @@ final class GlassesService: ObservableObject {
     }
     noSessionBefore = Date().addingTimeInterval(wait)
     guard wantSpeech else { return }
+    if isWorn == false {
+      Log.shared.info("glasses: not worn; reconnecting when they're put on")
+      return
+    }
     reconnectTask?.cancel()
     reconnectTask = Task { [weak self] in
       try? await Task.sleep(nanoseconds: UInt64((wait + 0.2) * 1_000_000_000))
@@ -385,6 +392,11 @@ final class GlassesService: ObservableObject {
     case .deviceUpdateRequired: firmwareProblem = "Glasses firmware update required (Meta AI app)."
     case .sdkUpdateRequired: firmwareProblem = "This app is too old for the glasses firmware."
     default: firmwareProblem = nil
+    }
+
+    if let previous, previous.donState != state.donState {
+      if state.donState == .donned { putOn() }
+      if state.donState == .doffed { takenOff() }
     }
 
     if previous?.linkState != state.linkState || previous?.donState != state.donState
@@ -498,6 +510,10 @@ final class GlassesService: ObservableObject {
     if state == .started {
       speechHasStarted = true
       Log.shared.info("glasses: listening")
+      if announceReady {
+        announceReady = false
+        onReadyAfterDon?()
+      }
     }
     if state == .stopped, wantSpeech, !isYielding {
       scheduleSpeechRecovery(reason: speechHasStarted ? "speech stopped" : "speech never started")
@@ -550,6 +566,33 @@ final class GlassesService: ObservableObject {
     }
   }
 
+  /// Glasses on: connect now instead of waiting out a reconnect backoff.
+  private func putOn() {
+    guard wantSpeech, !isYielding else { return }
+    reconnectTask?.cancel()
+    reconnectTask = nil
+    recovery?.cancel()
+    recovery = nil
+    deviceEndCount = 0
+    noSessionBefore = .distantPast
+    if speech?.state == .started { return }
+    Log.shared.info("glasses: put on; connecting")
+    announceReady = true
+    scheduleSpeechRecovery(reason: "put on", firstDelay: 1)
+  }
+
+  /// Glasses off: the glasses end our session themselves; don't keep retrying while they
+  /// sit on a desk or in the case. Putting them on reconnects.
+  private func takenOff() {
+    guard wantSpeech, !isYielding else { return }
+    reconnectTask?.cancel()
+    reconnectTask = nil
+    recovery?.cancel()
+    recovery = nil
+    announceReady = false
+    Log.shared.info("glasses: taken off; waiting until they're on again")
+  }
+
   /// Brings the recognizer back after it stops or fails, with backoff. Stops if the glasses
   /// aren't connected (the connected event restarts it) or during a cooldown.
   private func scheduleSpeechRecovery(reason: String, firstDelay: Double = 2) {
@@ -562,6 +605,7 @@ final class GlassesService: ObservableObject {
         if self.speech?.state == .started { break }
         if self.session == nil, Date() < self.noSessionBefore { break }
         if self.lastDeviceState != nil, !self.linkConnected { break }
+        if self.isWorn == false { break }
         Log.shared.info("glasses: starting speech (\(reason), attempt \(attempt))")
         self.clearSpeech()
         do {
