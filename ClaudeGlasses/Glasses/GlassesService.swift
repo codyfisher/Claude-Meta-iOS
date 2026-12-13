@@ -425,6 +425,12 @@ final class GlassesService: ObservableObject {
     lastWordsAt = Date()
     startWatchdog()
     guard !isYielding else { return }
+    if lastDeviceState != nil, !linkConnected {
+      // At launch the link is still coming up; its "connected" event starts listening.
+      speechState = "waiting"
+      Log.shared.info("glasses: waiting for the glasses to connect")
+      return
+    }
     do {
       try await ensurePermission(.microphone)
       let session = try await connect()

@@ -132,7 +132,10 @@ final class AppModel: ObservableObject {
 
   // MARK: Input
 
-  private var pendingFinals: [String] = []
+  /// Each final with the moment its first words arrived: a question that starts inside a
+  /// listening window counts even if the recognizer finishes it after the window.
+  private var pendingFinals: [(text: String, startedAt: Date)] = []
+  private var utteranceStartedAt: Date?
   private var batchTask: Task<Void, Never>?
 
   /// The glasses' recognizer sometimes stalls and then delivers several finals at once
@@ -140,7 +143,12 @@ final class AppModel: ObservableObject {
   /// the batch, so the two assistants don't both react.
   private func heard(_ text: String, isFinal: Bool) {
     lastHeard = text
-    guard isFinal else { return }
+    guard isFinal else {
+      if utteranceStartedAt == nil { utteranceStartedAt = Date() }
+      return
+    }
+    let startedAt = utteranceStartedAt ?? Date()
+    utteranceStartedAt = nil
     let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
     guard !trimmed.isEmpty else { return }
 
@@ -149,7 +157,7 @@ final class AppModel: ObservableObject {
     let speakingNow = speaker.isSpeaking || Date().timeIntervalSince(speaker.lastFinished) < echoGuard
     if speakingNow, Self.isEcho(trimmed, of: speaker.lastSpoken) { return }
 
-    pendingFinals.append(trimmed)
+    pendingFinals.append((trimmed, startedAt))
     batchTask?.cancel()
     batchTask = Task { [weak self] in
       try? await Task.sleep(nanoseconds: 300_000_000)
@@ -164,17 +172,17 @@ final class AppModel: ObservableObject {
     guard !finals.isEmpty else { return }
 
     // "Hey Meta" wins over anything heard with it, and over a busy Claude.
-    if finals.contains(where: Self.isMetaCommand) {
-      for text in finals { Log.shared.info("heard: \(text)") }
+    if finals.contains(where: { Self.isMetaCommand($0.text) }) {
+      for final in finals { Log.shared.info("heard: \(final.text)") }
       guard !glasses.isYielding else { return }
       Log.shared.info("\"Hey Meta\" heard: handing the glasses to Meta AI")
       handToMeta()
       return
     }
-    for text in finals { handleFinal(text) }
+    for final in finals { handleFinal(final.text, startedAt: final.startedAt) }
   }
 
-  private func handleFinal(_ trimmed: String) {
+  private func handleFinal(_ trimmed: String, startedAt: Date) {
     if busy {
       Log.shared.info("heard while busy: \(trimmed)")
       return
@@ -182,7 +190,7 @@ final class AppModel: ObservableObject {
     Log.shared.info("heard: \(trimmed)")
 
     let now = Date()
-    if now < awaitingQuestionUntil || now < followUpUntil {
+    if startedAt < awaitingQuestionUntil || startedAt < followUpUntil {
       if let match = WakeWord.match(trimmed) {
         ask(match.remainder.isEmpty ? trimmed : match.remainder)
       } else {
@@ -198,6 +206,8 @@ final class AppModel: ObservableObject {
       Task {
         guard !glasses.isYielding else { return }
         await speaker.speak("Yeah?")
+        // The 8 seconds start once "Yeah?" has finished, not when "Claude" was heard.
+        if phase == .awaitingQuestion { awaitingQuestionUntil = Date().addingTimeInterval(8) }
       }
     } else {
       ask(match.remainder)
