@@ -1,3 +1,4 @@
+import AVFoundation
 import MWDATCore
 import SwiftUI
 
@@ -9,6 +10,7 @@ struct SettingsView: View {
   @State private var keyDraft = ""
   @State private var haTokenDraft = ""
   @State private var haStatus = ""
+  @State private var output = AudioRoutePicker.currentOutput()
 
   var body: some View {
     NavigationStack {
@@ -135,11 +137,23 @@ struct SettingsView: View {
         }
         Recommended(text: "Recommended: middle of the slider")
       }
+      HStack {
+        VStack(alignment: .leading, spacing: 2) {
+          Text("Speaks through")
+          Text(output).font(.caption).foregroundStyle(.secondary)
+        }
+        Spacer()
+        AudioRoutePicker().frame(width: 36, height: 36)
+      }
+      .onReceive(
+        NotificationCenter.default.publisher(for: AVAudioSession.routeChangeNotification)
+          .receive(on: RunLoop.main)
+      ) { _ in output = AudioRoutePicker.currentOutput() }
       Button("Play a sample") { model.testVoice() }
     } header: {
       Text("Voice")
     } footer: {
-      Text("Premium and Enhanced voices sound far better. Download them in iOS Settings › Accessibility › Spoken Content › Voices.")
+      Text("With AirPods also connected, iOS speaks through whichever connected last; tap the picker to choose your glasses. Premium and Enhanced voices sound far better. Download them in iOS Settings › Accessibility › Spoken Content › Voices.")
     }
   }
 

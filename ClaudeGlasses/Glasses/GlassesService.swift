@@ -97,7 +97,7 @@ final class GlassesService: ObservableObject {
   private var lastRefreshAt = Date.distantPast
   /// "Hey Meta" and pauses can leave the recognizer "started" but deaf; restart it after
   /// this long without words.
-  private let deafAfter: TimeInterval = 60
+  private let deafAfter: TimeInterval = 120
 
   private var sessionTokens = ListenerTokenBag()
   private var speechTokens = ListenerTokenBag()

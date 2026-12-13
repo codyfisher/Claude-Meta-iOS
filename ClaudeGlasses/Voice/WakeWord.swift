@@ -16,6 +16,7 @@ enum WakeWord {
 
   static func match(_ transcript: String) -> Match? {
     if let match = matchStart(transcript) { return match }
+    if endsWithGreeting(transcript) { return Match(remainder: "") }
     return matchAnywhere(transcript)
   }
 
@@ -35,6 +36,15 @@ enum WakeWord {
     let question = kept.joined(separator: " ")
       .trimmingCharacters(in: .whitespaces.union(.punctuationCharacters))
     return Match(remainder: question)
+  }
+
+  /// "Never mind, hey Claude." is a wake-up, not a question: "hey/hi/ok Claude" at the end
+  /// means they're about to ask. ("What time is it, Claude?" still asks.)
+  private static func endsWithGreeting(_ transcript: String) -> Bool {
+    let words = transcript.lowercased().split(separator: " ").map { $0.filter(\.isLetter) }
+      .filter { !$0.isEmpty }
+    guard words.count >= 2, let last = words.last, names.contains(last) else { return false }
+    return ["hey", "hi", "ok", "okay", "yo"].contains(words[words.count - 2])
   }
 
   private static func matchStart(_ transcript: String) -> Match? {
